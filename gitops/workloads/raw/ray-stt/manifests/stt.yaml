@@ -114,7 +114,7 @@ spec:
     type: None
   serveConfigV2: |
     applications:
-      # OpenAI's /v1/audio/transcriptions, as site-up's mlx-stt-svc serves it.
+      # OpenAI's /v1/audio/transcriptions.
       - name: stt
         route_prefix: /
         import_path: serve_stt:app

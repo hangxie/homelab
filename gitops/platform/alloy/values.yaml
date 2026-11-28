@@ -1885,27 +1885,6 @@ alloy:
           module  = "llama_models"
           labels  = {scope = "internal"}
         }
-        // vchat on media is the voice-chat front end; its STT (whisper), TTS and
-        // LLM backends run on AI. None of them export metrics, so /health is
-        // all there is. The AI LLM is already covered by ai-llama-*.
-        target {
-          name    = "media-vchat-health"
-          address = "https://vchat.xiehang.com/health"
-          module  = "health_ok"
-          labels  = {scope = "internal"}
-        }
-        target {
-          name    = "ai-stt-health"
-          address = "http://ai.xiehang.com:5005/health"
-          module  = "health_ok"
-          labels  = {scope = "internal"}
-        }
-        target {
-          name    = "ai-tts-health"
-          address = "http://ai.xiehang.com:5004/health"
-          module  = "health_ok"
-          labels  = {scope = "internal"}
-        }
         target {
           name    = "pi-ssh"
           address = "pi.xiehang.com:22"

@@ -128,8 +128,8 @@ Alloy monitors three hosts outside the cluster. Their alerts live in `gitops/pla
 | Host | Services | Metrics (`node_exporter :9100`, 60s) |
 | --- | --- | --- |
 | `pi.xiehang.com` | SSH | `job="external/node"` |
-| `media.xiehang.com` | Vault, Harbor, vchat, llama.cpp, SSH | `job="external/node"` |
-| `ai.xiehang.com` (macOS) | llama.cpp, STT, TTS, SSH | `job="external/node"` (Darwin build) |
+| `media.xiehang.com` | Vault, Harbor, llama.cpp, SSH | `job="external/node"` |
+| `ai.xiehang.com` (macOS) | llama.cpp, SSH | `job="external/node"` (Darwin build) |
 
 Blackbox probes (embedded in Alloy, scope `internal`, critical after 10 minutes):
 
@@ -137,16 +137,12 @@ Blackbox probes (embedded in Alloy, scope `internal`, critical after 10 minutes)
 | --- | --- | --- |
 | `vault` | `https://vault.xiehang.com/v1/sys/health` | 2xx |
 | `harbor` | `https://harbor.xiehang.com/api/v2.0/health` | 2xx |
-| `media-vchat-health` | `https://vchat.xiehang.com/health` | `{"status": "ok"}` |
 | `media-llama-health` / `-models` | `https://llama-cpp.xiehang.com/health`, `/v1/models` | `{"status": "ok"}` / nonempty model list |
 | `ai-llama-health` / `-models` | `http://ai.xiehang.com:8080/health`, `/v1/models` | `{"status": "ok"}` / nonempty model list |
-| `ai-stt-health` | `http://ai.xiehang.com:5005/health` | `{"status": "ok"}` |
-| `ai-tts-health` | `http://ai.xiehang.com:5004/health` | `{"status": "ok"}` |
 | `pi-ssh`, `media-ssh`, `ai-ssh` | port 22 | SSH banner |
 
 - Alloy also probes Grafana and Argo CD through the gateway, the upstreams a rebuild pulls from, and two internet anchors.
 - Probes only check availability. They don't send inference requests, so they don't prove generation works.
-- vchat, STT and TTS export no metrics, so their probes are the only monitoring they get.
 - Dashboards: **Infrastructure → blackbox** (probe status and latency), **node-exporter** (Linux hosts), **AI Host and Inference** (AI host resources plus llama.cpp throughput and queues from both hosts).
 
 #### llama.cpp
