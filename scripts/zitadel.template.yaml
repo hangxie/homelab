@@ -122,9 +122,6 @@ machines:
   - name: openwebui
     roles: [vllm-user]
     vault: api-keys/openwebui
-  - name: voicechat
-    roles: [tts-user, stt-user]
-    vault: api-keys/voicechat
   - name: ray-vchat
     roles: [tts-user, stt-user]
     vault: api-keys/ray-vchat
