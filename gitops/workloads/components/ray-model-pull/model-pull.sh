@@ -1,10 +1,5 @@
 #!/bin/bash
-# Init container that makes sure each model is under /mnt/models, pulling from
-# the Harbor cache first and HuggingFace second, then pushing a fresh download
-# back to Harbor. The model list is MODEL_IDS (comma-separated) when set, else
-# the MODELS_VAR env var of Serve application RAYSERVE_APP in the live RayService
-# RAYSERVICE_NAME (the Ray GPU workers). HF_EXCLUDE adds space-separated globs to
-# skip on a HuggingFace download.
+# Restore models from Harbor. On a miss, fetch and cache the upstream files.
 set -eu
 export PATH="/shared:$PATH"
 mkdir -p /mnt/models
@@ -85,20 +80,26 @@ if claims.get("sub") != username or "push" not in actions:
 print(f"Harbor credentials ok: {username} can push to {project}")
 PY
 
+HARBOR_TAG=latest
+if [ -n "${MODEL_CHECKSUMS:-}" ]; then
+  HARBOR_TAG=$(printf '%s' "${MODEL_CHECKSUMS}" | sha256sum | cut -d' ' -f1)
+fi
+export HARBOR_TAG
+
 for MODEL_ID in ${MODELS}; do
   MODEL_ID="$(echo "${MODEL_ID}" | xargs)"
   [ -z "${MODEL_ID}" ] && continue
   DEST="/mnt/models/${MODEL_ID}"
   LOCK="/mnt/models/.pull.lock.$(slug "${MODEL_ID}")"
-  HARBOR_TAG="$(slug "${MODEL_ID}")"
-  HARBOR_REF="${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${HARBOR_TAG}:latest"
+  HARBOR_REPO="$(slug "${MODEL_ID}")"
+  HARBOR_REF="${HARBOR_REGISTRY}/${HARBOR_PROJECT}/${HARBOR_REPO}:${HARBOR_TAG}"
 
   (
     exec 9>"${LOCK}"
     flock -w 3600 -x 9 || { echo "ERROR: lock not acquired for ${MODEL_ID}" >&2; exit 1; }
 
     harbor_has_model() {
-      HARBOR_REPO="${HARBOR_TAG}" python - <<'PY'
+      HARBOR_REPO="${HARBOR_REPO}" python - <<'PY'
 import base64
 import os
 import sys
@@ -110,7 +111,8 @@ project = os.environ["HARBOR_PROJECT"]
 repo = os.environ["HARBOR_REPO"]
 username = os.environ["HARBOR_USERNAME"]
 password = os.environ["HARBOR_PASSWORD"]
-url = f"https://{registry}/v2/{project}/{repo}/manifests/latest"
+tag = os.environ["HARBOR_TAG"]
+url = f"https://{registry}/v2/{project}/{repo}/manifests/{tag}"
 request = urllib.request.Request(
     url,
     headers={
@@ -132,10 +134,12 @@ PY
       echo "Pushing to Harbor: ${HARBOR_REF}"
       (
         cd "${DEST}"
-        # Top-level files and directories, minus hf's .cache. oras packs each
-        # directory (e.g. Qwen3-TTS's speech_tokenizer/) as one tarball and pull
-        # unpacks it. Word-split intentionally so each entry is a separate arg.
-        ENTRIES=$(find . -mindepth 1 -maxdepth 1 ! -name .cache | sed 's|^\./||' | tr '\n' ' ')
+        # ORAS stores each top-level directory as a tarball.
+        if [ -n "${MODEL_CHECKSUMS:-}" ]; then
+          ENTRIES=$(awk '{print $2}' <<< "${MODEL_CHECKSUMS}")
+        else
+          ENTRIES=$(find . -mindepth 1 -maxdepth 1 ! -name .cache | sed 's|^\./||' | tr '\n' ' ')
+        fi
         if [ -z "${ENTRIES}" ]; then
           echo "ERROR: nothing found under ${DEST}" >&2
           exit 1
@@ -145,10 +149,13 @@ PY
       )
     }
 
-    # hf download writes config.json before the weights and leaves
-    # *.incomplete files behind when interrupted, so config.json alone
-    # doesn't mean the copy is whole.
+    # Interrupted Hugging Face downloads can leave config.json behind.
     pvc_complete() {
+      if [ -n "${MODEL_CHECKSUMS:-}" ]; then
+        [ -d "${DEST}" ] || return 1
+        (cd "${DEST}" && sha256sum --check --status <<< "${MODEL_CHECKSUMS}")
+        return
+      fi
       [ -f "${DEST}/config.json" ] \
         && [ -z "$(find "${DEST}/.cache" -name '*.incomplete' 2>/dev/null | head -1)" ]
     }
@@ -177,29 +184,35 @@ PY
     echo "Attempting Harbor pull: ${HARBOR_REF}"
     if echo "${HARBOR_PASSWORD}" | oras pull -u "${HARBOR_USERNAME}" --password-stdin \
          "${HARBOR_REF}" --output "${DEST}" \
-       && [ -f "${DEST}/config.json" ]; then
+       && pvc_complete; then
       echo "Pulled from Harbor: ${MODEL_ID}"
       exit 0
     fi
 
-    if [ -z "${HF_TOKEN:-}" ]; then
-      echo "ERROR: HF_TOKEN empty; homelab policy requires a token." >&2
-      exit 1
-    fi
+    if [ -n "${MODEL_FETCH_SCRIPT:-}" ]; then
+      echo "Downloading ${MODEL_ID} with ${MODEL_FETCH_SCRIPT}"
+      timeout 5m python "${MODEL_FETCH_SCRIPT}" "${DEST}" || {
+        echo "ERROR: upstream download failed for ${MODEL_ID} (${MODEL_FETCH_SCRIPT}, exit $?)" >&2
+        exit 1
+      }
+    else
+      if [ -z "${HF_TOKEN:-}" ]; then
+        echo "ERROR: HF_TOKEN empty; homelab policy requires a token." >&2
+        exit 1
+      fi
 
-    echo "Downloading from HuggingFace: ${MODEL_ID}"
-    # errexit is off inside this ( ... ) || exit 1 subshell, so a failed
-    # download has to stop the push explicitly.
-    # The library, not the `hf` CLI: the CLI in Open WebUI's huggingface_hub
-    # exits non-zero after a successful download. Reads HF_TOKEN from the env.
-    python - "${MODEL_ID}" "${DEST}" "${EXCLUDES[@]}" <<'PY' \
-      || { echo "ERROR: HF download failed for ${MODEL_ID}" >&2; exit 1; }
+      echo "Downloading from HuggingFace: ${MODEL_ID}"
+      # Open WebUI’s hf CLI can report failure after a successful download.
+      # Check the Python exit code because this subshell suppresses errexit.
+      python - "${MODEL_ID}" "${DEST}" "${EXCLUDES[@]}" <<'PY' \
+        || { echo "ERROR: HF download failed for ${MODEL_ID}" >&2; exit 1; }
 import sys
 from huggingface_hub import snapshot_download
 
 snapshot_download(repo_id=sys.argv[1], local_dir=sys.argv[2], ignore_patterns=sys.argv[3:])
 PY
-    pvc_complete || { echo "ERROR: HF download incomplete" >&2; exit 1; }
+    fi
+    pvc_complete || { echo "ERROR: incomplete or invalid model: ${MODEL_ID}" >&2; exit 1; }
 
     push_to_harbor || { echo "ERROR: Harbor push failed for ${HARBOR_REF}" >&2; exit 1; }
     echo "Pushed to Harbor: ${HARBOR_REF}"
