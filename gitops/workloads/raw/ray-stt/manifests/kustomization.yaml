@@ -15,3 +15,10 @@ resources:
 
 components:
   - ../../../components/ray-model-pull
+
+configMapGenerator:
+  - name: stt-speaker-fetch
+    files:
+      - fetch-speakers.py
+    options:
+      disableNameSuffixHash: true

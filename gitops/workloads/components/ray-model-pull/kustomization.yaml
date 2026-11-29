@@ -1,6 +1,4 @@
-# model-pull.sh for the model init containers of the Ray Serve workloads
-# (raw/ray-vllm, raw/ray-tts) and Open WebUI's embedding model
-# (helm/openwebui/extras): one copy, rendered into each app's namespace.
+# Shared by ray-vllm, ray-stt, ray-tts, and Open WebUI.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 
