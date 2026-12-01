@@ -135,7 +135,7 @@ spec:
         spec:
           containers:
             - name: ray-head
-              image: hangxie/ray-voice:v0.14.0
+              image: hangxie/ray-voice:v0.15.0
               resources:
                 requests: { cpu: "2", memory: "4Gi" }
                 limits:   { cpu: "2", memory: "8Gi" }
@@ -179,7 +179,7 @@ spec:
                 volumeMounts:
                   - { name: shared-bin, mountPath: /shared }
               - name: model-pull
-                image: hangxie/ray-voice:v0.14.0
+                image: hangxie/ray-voice:v0.15.0
                 # CephFS root must be writable for the lockfile + model dirs.
                 securityContext: { runAsUser: 0, runAsGroup: 0 }
                 env:
@@ -202,7 +202,7 @@ spec:
                   - { name: shared-bin,   mountPath: /shared }
                   - { name: host-ca,      mountPath: /etc/ssl/certs, readOnly: true }
               - name: speaker-model-pull
-                image: hangxie/ray-voice:v0.14.0
+                image: hangxie/ray-voice:v0.15.0
                 securityContext: { runAsUser: 0, runAsGroup: 0 }
                 env:
                   - { name: MODEL_IDS, value: stt/speakers }
@@ -226,7 +226,7 @@ spec:
                   - { name: host-ca, mountPath: /etc/ssl/certs, readOnly: true }
             containers:
               - name: ray-worker
-                image: hangxie/ray-voice:v0.14.0
+                image: hangxie/ray-voice:v0.15.0
                 resources:
                   # Measured worker peak: 6 GiB.
                   requests: { cpu: "2", memory: "6Gi", nvidia.com/gpu: "1" }
