@@ -33,7 +33,7 @@ fi
 if [[ -z "$ROOK_CEPH_IMAGE" ]]; then
     ROOK_CEPH_IMAGE=$(kubectl get cephcluster -n "$ROOK_NAMESPACE" \
         -o jsonpath='{.items[0].spec.cephVersion.image}' 2>/dev/null)
-    [[ -z "$ROOK_CEPH_IMAGE" ]] && ROOK_CEPH_IMAGE="quay.io/ceph/ceph:v19.2.4"
+    [[ -z "$ROOK_CEPH_IMAGE" ]] && ROOK_CEPH_IMAGE="quay.io/ceph/ceph:v20.2.5-20261028"
 fi
 
 # Same ceph.conf + keyring rook's toolbox writes.
