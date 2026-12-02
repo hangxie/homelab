@@ -830,6 +830,9 @@ alloy:
         }
         targets    = discovery.relabel.rook_ceph_mgr.output
         job_name   = "rook-ceph"
+        // Ceph dashboard charts hardcode rate(...[1m]), which needs at least two
+        // samples per minute; 15s also matches the mgr module's own cache interval.
+        scrape_interval = "15s"
         forward_to = [prometheus.remote_write.mimir.receiver]
       }
 

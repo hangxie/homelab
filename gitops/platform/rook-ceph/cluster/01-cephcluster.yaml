@@ -21,6 +21,9 @@ spec:
       # op_r/w_latency, op_r/w throughput), which several rook-ceph Grafana
       # dashboard panels (OSD PGs/Storage/latency, Cluster read/write/op) need.
       mgr/prometheus/exclude_perf_counters: "false"
+      # Dashboard alert/silence pages. Rook has no field for this one; the
+      # Prometheus side is dashboard.prometheusEndpoint below.
+      mgr/dashboard/ALERTMANAGER_API_HOST: http://mimir-gateway.mimir/alertmanager
     osd:
       # BLUESTORE_SLOW_OP_ALERT defaults to threshold 1 over a 24h window, so a
       # single slow op pins the cluster to HEALTH_WARN for a whole day. A
@@ -64,6 +67,9 @@ spec:
     enabled: true
     port: 7000
     ssl: false
+    # Mimir's Prometheus API, for the dashboard's alert rules and charts. Rook
+    # writes mgr/dashboard/PROMETHEUS_API_HOST from this field.
+    prometheusEndpoint: http://mimir-gateway.mimir/prometheus
   monitoring:
     enabled: false
   network:
