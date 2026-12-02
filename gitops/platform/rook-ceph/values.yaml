@@ -16,3 +16,8 @@ cephCommandsTimeoutSeconds: "60"
 
 # CSI driver settings (including the GPU-node tolerations) live in the
 # ceph-csi-drivers Application — Rook 1.20 stopped accepting csi.* fields here.
+csi:
+  # Chart 1.21.x dropped this default from values.yaml but its ConfigMap
+  # template still reads it, so ROOK_CREATE_CSI_OPERATOR_RESOURCES renders
+  # empty and Rook stops managing the CephConnection and ClientProfile CRs.
+  createCsiOperatorResources: true
