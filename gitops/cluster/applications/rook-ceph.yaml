@@ -12,7 +12,7 @@ spec:
   sources:
     - repoURL: https://charts.rook.io/release
       chart: rook-ceph
-      targetRevision: v1.20.9
+      targetRevision: 1.21.3
       helm:
         valueFiles:
           - $values/gitops/platform/rook-ceph/values.yaml
