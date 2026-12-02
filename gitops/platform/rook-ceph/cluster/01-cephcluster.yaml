@@ -5,8 +5,9 @@ metadata:
   namespace: rook-ceph
 spec:
   cephVersion:
-    # Rook 1.20 dropped Reef (v18.x) — Squid (v19.x) is the floor.
-    image: quay.io/ceph/ceph:v19.2.4
+    # Dated tag, as Rook recommends: the plain vX.Y.Z tag can be rebuilt and
+    # leave daemons on different builds.
+    image: quay.io/ceph/ceph:v20.2.5-20261028
   cephConfig:
     mon:
       mon_data_avail_warn: "15"
@@ -56,8 +57,10 @@ spec:
   mgr:
     count: 2
     modules:
+      # Rook recommends the rook module off on Tentacle (known stability
+      # issues). Only the dashboard's orchestrator pages depend on it.
       - name: rook
-        enabled: true
+        enabled: false
   dashboard:
     enabled: true
     port: 7000
@@ -82,6 +85,24 @@ spec:
       # Since Rook 1.21.2 it also starts every mon, mgr, OSD and MDS with
       # --ms-bind-msgr1=false.
       requireMsgr2: true
+  # CVE-2025-30156: Tentacle adds the aes256k CephX key type. Bump a
+  # keyGeneration to rotate that set of keys once more.
+  security:
+    cephx:
+      # Core daemons, MDS, RGW, admin, crash and exporter. Rook picks the key
+      # type (aes256k on Tentacle).
+      daemon:
+        keyRotationPolicy: KeyGeneration
+        keyGeneration: 2
+      # No mirroring peers, so nothing needs the old key type.
+      rbdMirrorPeer:
+        keyRotationPolicy: KeyGeneration
+        keyGeneration: 2
+        keyType: aes256k
+      # Kernel mounts need Linux 7.0+ for aes256k and the nodes run 6.12. Pinned
+      # so a rebuilt cluster doesn't create aes256k CSI keys; no rotation.
+      csi:
+        keyType: aes
   crashCollector:
     disable: false
   logCollector:
@@ -91,6 +112,16 @@ spec:
   # the mon's RocksDB is still ramping up and during initial OSD bootstrap,
   # which produces a kubelet-driven restart storm.
   healthCheck:
+    # These stay raised while the CSI keys are aes (see security.cephx.csi) and
+    # would otherwise hold CephHealthWarning firing. Removing an entry does not
+    # unmute it: set `policy: unmute` once the CSI keys are aes256k.
+    muteHealthWarning:
+      AUTH_INSECURE_CLIENT_KEY_TYPE:
+        policy: mute
+      AUTH_INSECURE_KEYS_ALLOWED:
+        policy: mute
+      AUTH_INSECURE_KEYS_CREATABLE:
+        policy: mute
     livenessProbe:
       mon:
         probe:
