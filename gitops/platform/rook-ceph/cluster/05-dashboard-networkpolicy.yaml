@@ -1,0 +1,37 @@
+# In OAuth2 SSO mode (09-dashboard-setup-job.yaml) the dashboard trusts any
+# X-Access-Token without checking its signature, so only the Gateway, which
+# sets that header from the login (gitops/platform/oauth2-proxy), may reach
+# port 7000. The mgr pods also serve Ceph messenger traffic and metrics, so
+# this denies 7000 alone and changes nothing else: every pod in any namespace
+# and every non-pod entity except `ingress` (the Gateway). kubectl
+# port-forward reaches the pod over loopback and is not affected.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: ceph-dashboard-gateway-only
+  namespace: rook-ceph
+spec:
+  endpointSelector:
+    matchLabels:
+      app: rook-ceph-mgr
+  enableDefaultDeny:
+    ingress: false
+    egress: false
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - { key: io.kubernetes.pod.namespace, operator: Exists }
+      toPorts:
+        - ports:
+            - { port: "7000", protocol: TCP }
+    - fromEntities:
+        - world
+        - host
+        - remote-node
+        - kube-apiserver
+        - health
+        - init
+        - unmanaged
+      toPorts:
+        - ports:
+            - { port: "7000", protocol: TCP }

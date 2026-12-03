@@ -1,0 +1,37 @@
+# Ceph dashboard behind its own OAuth2 Proxy (20-ceph-oauth2-proxy.yaml). It
+# lives here, not with the CephCluster at wave 220, because Argo CD marks a
+# route Degraded until its ExternalAuth Service and ReferenceGrant exist.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: ceph
+  namespace: rook-ceph
+spec:
+  parentRefs:
+    - name: default-gateway
+      namespace: gateway-system
+      sectionName: https
+  hostnames:
+    - "ceph.homelab.xiehang.com"
+  rules:
+    - filters:
+        - type: ExternalAuth
+          externalAuth:
+            protocol: HTTP
+            backendRef:
+              name: oauth2-proxy-ceph
+              namespace: oauth2-proxy
+              port: 4180
+            http:
+              allowedHeaders: [cookie, x-forwarded-proto, x-forwarded-host]
+              # Replaces any X-Access-Token the client sent.
+              allowedResponseHeaders: [x-access-token]
+        # The dashboard prefers a `token` cookie over X-Access-Token and does
+        # not check its signature, so cookies never reach it. The auth call
+        # above still sees them.
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove: [cookie]
+      backendRefs:
+        - name: rook-ceph-mgr-dashboard
+          port: 7000
