@@ -579,16 +579,16 @@ apply_grafana_admin() {
 # hook, applied directly so the rotation takes effect now; it carries
 # ttlSecondsAfterFinished, which is why it is not discoverable as a live Job.
 apply_ceph_dashboard() {
-  local manifest="${REPO_DIR}/gitops/platform/rook-ceph/cluster/09-dashboard-password-job.yaml"
+  local manifest="${REPO_DIR}/gitops/platform/rook-ceph/cluster/09-dashboard-setup-job.yaml"
   echo "    rook-ceph: pushing the dashboard password to the mgr"
   if [[ "${DRY_RUN}" == "true" ]]; then
     return 0
   fi
   kubectl delete -f "${manifest}" --ignore-not-found >/dev/null
   kubectl create -f "${manifest}" >/dev/null
-  kubectl -n rook-ceph wait --for=condition=complete job/ceph-dashboard-set-password \
+  kubectl -n rook-ceph wait --for=condition=complete job/ceph-dashboard-setup \
     --timeout="${JOB_TIMEOUT}s" >/dev/null 2>&1 \
-    || warn "rook-ceph: ceph-dashboard-set-password did not complete"
+    || warn "rook-ceph: ceph-dashboard-setup did not complete"
 }
 
 has_path() {

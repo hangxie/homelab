@@ -1,0 +1,152 @@
+# Login for the Ceph dashboard (#311). Like the shared proxy it only answers
+# the Gateway's ExternalAuth calls, but its 200 also carries the session's
+# Zitadel access token as X-Access-Token, the header Tentacle's dashboard
+# reads in OAuth2 SSO mode. Header injection needs alpha config, which takes
+# over the provider and server flags, so it runs as its own instance; it shares
+# the shared proxy's Zitadel client and cookie secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: oauth2-proxy-ceph
+  namespace: oauth2-proxy
+data:
+  alpha.yaml: |
+    server:
+      bindAddress: 0.0.0.0:4180
+    upstreamConfig:
+      upstreams:
+        # Envoy HTTP ext_authz allows only 200; 202 is returned to the browser.
+        - id: allow
+          path: /
+          static: true
+          staticCode: 200
+    injectResponseHeaders:
+      - name: X-Access-Token
+        values:
+          - claimSource:
+              claim: access_token
+    providers:
+      - id: zitadel
+        provider: oidc
+        name: Zitadel
+        clientID: "${CLIENT_ID}"
+        clientSecret: "${CLIENT_SECRET}"
+        scope: openid email profile
+        code_challenge_method: S256
+        allowedGroups: [admin]
+        # /oauth2/sign_out also ends the Zitadel session.
+        backendLogoutURL: https://zitadel.homelab.xiehang.com/oidc/v1/end_session?id_token_hint={id_token}
+        oidcConfig:
+          issuerURL: https://zitadel.homelab.xiehang.com
+          emailClaim: email
+          groupsClaim: groups
+          audienceClaims: [aud]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: oauth2-proxy-ceph
+  namespace: oauth2-proxy
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: oauth2-proxy-ceph
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: oauth2-proxy-ceph
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: oauth2-proxy-ceph
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: oauth2-proxy
+          image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.5
+          args:
+            - --alpha-config=/etc/oauth2-proxy/alpha.yaml
+            - --email-domain=*
+            - --skip-provider-button=true
+            - --reverse-proxy=true
+            - --whitelist-domain=.homelab.xiehang.com
+            - --cookie-name=__Host-oauth2-proxy
+            - --cookie-secure=true
+            - --cookie-httponly=true
+            - --cookie-samesite=lax
+            # Zitadel's access token also lasts 12h, so the session and the
+            # token the dashboard checks expire together.
+            - --cookie-expire=12h
+            # The Gateway drops auth-service headers on allowed requests, so a refreshed cookie never reaches the browser.
+            - --cookie-refresh=0
+          env:
+            # Substituted into alpha.yaml.
+            - name: CLIENT_ID
+              valueFrom: { secretKeyRef: { name: oauth2-proxy-oidc, key: client-id } }
+            - name: CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: oauth2-proxy-oidc, key: client-secret } }
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom: { secretKeyRef: { name: oauth2-proxy-oidc, key: cookie-secret } }
+          ports:
+            - { name: http, containerPort: 4180 }
+          readinessProbe:
+            httpGet: { path: /ready, port: http }
+          livenessProbe:
+            httpGet: { path: /ping, port: http }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - { name: config, mountPath: /etc/oauth2-proxy, readOnly: true }
+      volumes:
+        - name: config
+          configMap:
+            name: oauth2-proxy-ceph
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: oauth2-proxy-ceph
+  namespace: oauth2-proxy
+spec:
+  selector:
+    app.kubernetes.io/name: oauth2-proxy-ceph
+  ports:
+    - { name: http, port: 4180, targetPort: http }
+---
+# Envoy makes ext_authz calls from the node (see oauth2-proxy-ingress).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: oauth2-proxy-ceph-ingress
+  namespace: oauth2-proxy
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: oauth2-proxy-ceph
+  ingress:
+    - fromEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - { port: "4180", protocol: TCP }
+---
+# Only the Ceph route may use this instance.
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: external-auth-ceph
+  namespace: oauth2-proxy
+spec:
+  from:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, namespace: rook-ceph }
+  to:
+    - group: ""
+      kind: Service
+      name: oauth2-proxy-ceph

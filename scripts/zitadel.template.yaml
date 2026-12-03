@@ -92,7 +92,7 @@ clients:
     redirectUris: [https://argocd.homelab.xiehang.com/auth/callback]
     postLogoutRedirectUris: [https://argocd.homelab.xiehang.com]
   # Shared login for apps without OIDC (gitops/platform/oauth2-proxy): one
-  # callback per host behind it.
+  # callback per host behind it, the Ceph dashboard's own proxy included.
   - name: oauth2-proxy
     redirectUris:
       - https://hubble.homelab.xiehang.com/oauth2/callback
@@ -106,6 +106,7 @@ clients:
       - https://ray-meeting-dashboard.homelab.xiehang.com/oauth2/callback
       - https://clickhouse.homelab.xiehang.com/oauth2/callback
       - https://dbeaver.homelab.xiehang.com/oauth2/callback
+      - https://ceph.homelab.xiehang.com/oauth2/callback
 
 # API clients: no login, only token introspection with client id/secret (basic
 # auth, no JWT key). Written to Vault oidc/<name> like the clients above.
