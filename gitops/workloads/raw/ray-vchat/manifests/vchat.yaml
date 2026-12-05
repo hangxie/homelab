@@ -53,7 +53,7 @@ spec:
             CHAT_STT_URL: "https://stt.homelab.xiehang.com/v1"
             CHAT_TTS_URL: "https://tts.homelab.xiehang.com/v1"
             CHAT_LLM_URL: "http://ai.xiehang.com:8080/v1"
-            CHAT_LLM_MODEL: "qwen3.5-9b-q8-uncensored"
+            CHAT_LLM_MODEL: "qwen4-35b-a3b-q8"
             CHAT_VOICE: "hang-zh"
   rayClusterConfig:
     headGroupSpec:
