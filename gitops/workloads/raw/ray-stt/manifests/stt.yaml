@@ -232,11 +232,14 @@ spec:
       backendRefs:
         - name: ray-stt
           port: 8000
-    # /health and FastAPI's default doc routes are public.
+    # /health, /version and FastAPI's default doc routes are public.
     - matches:
         - path:
             type: Exact
             value: /health
+        - path:
+            type: Exact
+            value: /version
         - path:
             type: Exact
             value: /openapi.json
@@ -252,6 +255,20 @@ spec:
       backendRefs:
         - name: ray-stt
           port: 8000
+    # The engine has no page: its console is voice chat's /stt/, which relays the API with voice chat's token.
+    - matches:
+        - path:
+            type: Exact
+            value: /
+      filters:
+        - type: RequestRedirect
+          # No scheme: Cilium redirects only plain HTTP when a scheme is set. The request's own (HTTPS) is kept.
+          requestRedirect:
+            hostname: vchat.homelab.xiehang.com
+            path:
+              type: ReplaceFullPath
+              replaceFullPath: /stt/
+            statusCode: 302
     - backendRefs:
         - name: stt-oauth2-proxy
           port: 4180
