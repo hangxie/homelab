@@ -16,6 +16,10 @@ components:
   - ../../../components/ray-model-pull
 
 configMapGenerator:
+  # The engine's deploy config; the name hash rolls the Deployment on a change.
+  - name: tts-omni-deploy
+    files:
+      - omni-deploy.yaml
   # Mounted by the operator's encode-voices pod, not by the RayService.
   - name: tts-encode-voices
     files:

@@ -201,16 +201,8 @@ spec:
             - "8111"
             - --served-model-name
             - tts
-            # custom_voice_dir is a pipeline-wide deploy field, so it needs no
-            # flag of its own; it is set per stage because a stage inherits
-            # nothing it is not listed in. Both stages fit one 6 GiB card: 0.62
-            # leaves room for the talker's weights and the second stage's KV
-            # cache.
-            - --stage-overrides
-            - >-
-              {"0":{"gpu_memory_utilization":0.62,"max_model_len":2048,"max_num_seqs":1,"enforce_eager":true,
-                    "custom_voice_dir":"/mnt/models/.speech-profiles"},
-               "1":{"gpu_memory_utilization":0.25,"max_num_seqs":1,"enforce_eager":true}}
+            - --deploy-config
+            - /etc/omni/omni-deploy.yaml
           env:
             - { name: HF_HUB_OFFLINE, value: "1" }
             - { name: OMP_NUM_THREADS, value: "2" }
@@ -239,9 +231,11 @@ spec:
             timeoutSeconds: 5
             failureThreshold: 3
           volumeMounts:
-            - { name: llm-models, mountPath: /mnt/models, readOnly: true }
-            - { name: dshm, mountPath: /dev/shm }
+            - { name: llm-models,   mountPath: /mnt/models, readOnly: true }
+            - { name: dshm,         mountPath: /dev/shm }
+            - { name: omni-deploy,  mountPath: /etc/omni, readOnly: true }
       volumes:
+        - { name: omni-deploy, configMap: { name: tts-omni-deploy } }
         - { name: model-pull, configMap: { name: ray-model-pull } }
         - { name: dshm,       emptyDir: { medium: Memory } }
         - { name: llm-models, persistentVolumeClaim: { claimName: llm-models } }
