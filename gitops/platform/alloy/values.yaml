@@ -841,7 +841,7 @@ alloy:
       discovery.kubernetes "ray_head" {
         role = "pod"
         namespaces {
-          names = ["ray-vllm", "ray-tts", "ray-stt", "ray-vchat", "ray-meeting"]
+          names = ["ray-vllm", "ray-vchat", "ray-meeting"]
         }
         selectors {
           role  = "pod"
@@ -876,7 +876,7 @@ alloy:
       discovery.kubernetes "ray_workers" {
         role = "pod"
         namespaces {
-          names = ["ray-vllm", "ray-tts", "ray-stt", "ray-vchat", "ray-meeting"]
+          names = ["ray-vllm", "ray-vchat", "ray-meeting"]
         }
         selectors {
           role  = "pod"

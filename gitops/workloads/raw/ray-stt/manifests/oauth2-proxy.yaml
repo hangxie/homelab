@@ -65,7 +65,7 @@ spec:
             - --skip-provider-button=true
             - --reverse-proxy=true
             - --http-address=0.0.0.0:4180
-            - --upstream=http://ray-stt-serve-svc:8000/
+            - --upstream=http://ray-stt:8000/
             - --cookie-name=__Host-ray-stt
             - --cookie-secure=true
             - --cookie-httponly=true

@@ -11,7 +11,14 @@ resources:
   - tts.yaml
   - oauth2-proxy.yaml
   - networkpolicy.yaml
-  - route-ray-dashboard.yaml
 
 components:
   - ../../../components/ray-model-pull
+
+configMapGenerator:
+  # Mounted by the operator's encode-voices pod, not by the RayService.
+  - name: tts-encode-voices
+    files:
+      - encode-voices.sh
+    options:
+      disableNameSuffixHash: true

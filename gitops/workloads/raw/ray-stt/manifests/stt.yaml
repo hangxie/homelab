@@ -1,46 +1,21 @@
-# ray-stt namespace contents — Whisper speech-to-text (serve_stt from
-# hangxie/ray-voice) behind OpenAI's /v1/audio/transcriptions, as its own
-# RayService and Argo CD app, so it runs, restarts and fails independently of
-# ray-tts and ray-vllm. One card on the GPU node; the model comes from this
-# namespace's llm-models PVC (components/ray-model-pull).
+# ray-stt namespace contents — Whisper speech-to-text behind OpenAI's
+# /v1/audio/transcriptions, as its own Deployment and Argo CD app, so it runs,
+# restarts and fails independently of ray-tts and ray-vllm. One GPU worker:
+# vLLM-Omni serves the transcription API and that engine is the whole service —
+# no Ray, no Serve app, no CPU frontend. Meeting notes does its own VAD and speaker labels,
+# so nothing here segments audio or identifies speakers. The model comes from
+# this namespace's llm-models PVC (components/ray-model-pull).
 #
 # Operator workflow:
 #   - Enable/disable: the `ray-stt` line in workloads-raw.yaml. The GPU node's
-#     two cards are shared by ray-vllm (both), ray-tts (one per TTS replica)
-#     and ray-stt (one); enabled apps must not ask for more than two.
-#     The model PVC survives a disable.
+#     two cards are shared by ray-vllm (both), ray-tts (one) and ray-stt (one);
+#     enabled apps must not ask for more than two. The model PVC survives a disable.
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: ray-stt
   namespace: ray-stt
----
-# model-pull reads the model list from the live RayService.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: ray-stt
-  namespace: ray-stt
-rules:
-  - apiGroups: ["ray.io"]
-    resources: ["rayservices"]
-    resourceNames: ["ray-stt"]
-    verbs: ["get", "list"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: ray-stt
-  namespace: ray-stt
-subjects:
-  - kind: ServiceAccount
-    name: ray-stt
-    namespace: ray-stt
-roleRef:
-  kind: Role
-  name: ray-stt
-  apiGroup: rbac.authorization.k8s.io
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
@@ -100,149 +75,128 @@ spec:
     requests:
       storage: 5Gi
 ---
-apiVersion: ray.io/v1
-kind: RayService
+# One replica: a single card, and the engine transcribes one request at a time.
+apiVersion: apps/v1
+kind: Deployment
 metadata:
   name: ray-stt
   namespace: ray-stt
+  labels:
+    app.kubernetes.io/name: ray-stt
 spec:
-  serviceUnhealthySecondThreshold: 1800
-  deploymentUnhealthySecondThreshold: 1800
-  # Same reason as ray-vllm: a second RayCluster's workers could never get the
-  # GPU node's cards, so an upgrade would deadlock. Costs a short outage.
-  upgradeStrategy:
-    type: None
-  serveConfigV2: |
-    applications:
-      # OpenAI's /v1/audio/transcriptions.
-      - name: stt
-        route_prefix: /
-        import_path: serve_stt:app
-        runtime_env:
-          env_vars:
-            STT_MODEL: "openai/whisper-large-v3-turbo"
-            STT_MODEL_DIR: "/mnt/models/openai/whisper-large-v3-turbo"
-            STT_SEGMENTATION_MODEL: "/mnt/models/stt/speakers/segmentation.onnx"
-            STT_VERIFICATION_MODEL: "/mnt/models/stt/speakers/wespeaker_en_voxceleb_resnet34_LM.onnx"
-            STT_MAX_QUEUED_REQUESTS: "8"
-            HF_HUB_OFFLINE: "1"
-  rayClusterConfig:
-    enableInTreeAutoscaling: true
-    headGroupSpec:
-      rayStartParams:
-        dashboard-host: "0.0.0.0"
-      template:
-        spec:
-          containers:
-            - name: ray-head
-              image: hangxie/ray-voice:v0.16.0
-              resources:
-                requests: { cpu: "2", memory: "4Gi" }
-                limits:   { cpu: "2", memory: "8Gi" }
-              ports:
-                - { name: gcs,       containerPort: 6379 }
-                - { name: dashboard, containerPort: 8265 }
-                - { name: serve,     containerPort: 8000 }
-                - { name: metrics,   containerPort: 8080 }
-              volumeMounts:
-                - { name: dshm, mountPath: /dev/shm }
-          volumes:
-            - { name: dshm, emptyDir: { medium: Memory } }
-    workerGroupSpecs:
-      - groupName: stt-worker
-        replicas: 0
-        minReplicas: 0
-        maxReplicas: 1
-        rayStartParams:
-          num-gpus: "1"
-        template:
-          spec:
-            serviceAccountName: ray-stt
-            nodeSelector:
-              feature.node.kubernetes.io/pci-0300_10de.present: "true"
-            tolerations:
-              - { key: gpu, operator: Equal, value: "true", effect: NoSchedule }
-            initContainers:
-              - name: oras-installer
-                image: ghcr.io/oras-project/oras:v1.2.2
-                command: [sh, -ceu, "cp /bin/oras /shared/oras"]
-                volumeMounts:
-                  - { name: shared-bin, mountPath: /shared }
-              - name: kubectl-installer
-                image: alpine/kubectl:1.36.1
-                command: [sh, -ceu, 'cp "$(command -v kubectl)" /shared/kubectl']
-                volumeMounts:
-                  - { name: shared-bin, mountPath: /shared }
-              - name: yq-installer
-                image: mikefarah/yq:4
-                command: [sh, -ceu, "cp /usr/bin/yq /shared/yq"]
-                volumeMounts:
-                  - { name: shared-bin, mountPath: /shared }
-              - name: model-pull
-                image: hangxie/ray-voice:v0.16.0
-                # CephFS root must be writable for the lockfile + model dirs.
-                securityContext: { runAsUser: 0, runAsGroup: 0 }
-                env:
-                  - { name: HARBOR_REGISTRY,              value: harbor.xiehang.com }
-                  - { name: HARBOR_PROJECT,               value: llm-models }
-                  - { name: HF_HUB_DISABLE_PROGRESS_BARS, value: "1" }
-                  - { name: RAYSERVICE_NAME,              value: ray-stt }
-                  - { name: RAYSERVE_APP,                 value: stt }
-                  - { name: MODELS_VAR,                   value: STT_MODEL }
-                  - name: HF_TOKEN
-                    valueFrom: { secretKeyRef: { name: hf-token, key: token } }
-                  - name: HARBOR_USERNAME
-                    valueFrom: { secretKeyRef: { name: harbor-credentials, key: username } }
-                  - name: HARBOR_PASSWORD
-                    valueFrom: { secretKeyRef: { name: harbor-credentials, key: password } }
-                command: [bash, /scripts/model-pull.sh]
-                volumeMounts:
-                  - { name: model-pull,   mountPath: /scripts/model-pull.sh, subPath: model-pull.sh }
-                  - { name: llm-models,   mountPath: /mnt/models }
-                  - { name: shared-bin,   mountPath: /shared }
-                  - { name: host-ca,      mountPath: /etc/ssl/certs, readOnly: true }
-              - name: speaker-model-pull
-                image: hangxie/ray-voice:v0.16.0
-                securityContext: { runAsUser: 0, runAsGroup: 0 }
-                env:
-                  - { name: MODEL_IDS, value: stt/speakers }
-                  - { name: MODEL_FETCH_SCRIPT, value: /scripts/fetch-speakers.py }
-                  - name: MODEL_CHECKSUMS
-                    value: |
-                      220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079  segmentation.onnx
-                      e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012  wespeaker_en_voxceleb_resnet34_LM.onnx
-                  - { name: HARBOR_REGISTRY, value: harbor.xiehang.com }
-                  - { name: HARBOR_PROJECT, value: llm-models }
-                  - name: HARBOR_USERNAME
-                    valueFrom: { secretKeyRef: { name: harbor-credentials, key: username } }
-                  - name: HARBOR_PASSWORD
-                    valueFrom: { secretKeyRef: { name: harbor-credentials, key: password } }
-                command: [bash, /scripts/model-pull.sh]
-                volumeMounts:
-                  - { name: model-pull, mountPath: /scripts/model-pull.sh, subPath: model-pull.sh }
-                  - { name: speaker-fetch, mountPath: /scripts/fetch-speakers.py, subPath: fetch-speakers.py }
-                  - { name: llm-models, mountPath: /mnt/models }
-                  - { name: shared-bin, mountPath: /shared }
-                  - { name: host-ca, mountPath: /etc/ssl/certs, readOnly: true }
-            containers:
-              - name: ray-worker
-                image: hangxie/ray-voice:v0.16.0
-                resources:
-                  # Measured worker peak: 6 GiB.
-                  requests: { cpu: "2", memory: "6Gi", nvidia.com/gpu: "1" }
-                  limits:   { cpu: "4", memory: "8Gi", nvidia.com/gpu: "1" }
-                ports:
-                  - { name: metrics, containerPort: 8080, protocol: TCP }
-                volumeMounts:
-                  - { name: dshm,       mountPath: /dev/shm }
-                  - { name: llm-models, mountPath: /mnt/models, readOnly: true }
-            volumes:
-              - { name: speaker-fetch, configMap: { name: stt-speaker-fetch } }
-              - { name: model-pull,   configMap: { name: ray-model-pull } }
-              - { name: dshm,         emptyDir: { medium: Memory } }
-              - { name: llm-models,   persistentVolumeClaim: { claimName: llm-models } }
-              - { name: shared-bin,   emptyDir: {} }
-              - { name: host-ca,      hostPath: { path: /etc/ssl/certs, type: Directory } }
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ray-stt
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ray-stt
+    spec:
+      serviceAccountName: ray-stt
+      nodeSelector:
+        feature.node.kubernetes.io/pci-0300_10de.present: "true"
+      tolerations:
+        - { key: gpu, operator: Equal, value: "true", effect: NoSchedule }
+      initContainers:
+        - name: oras-installer
+          image: ghcr.io/oras-project/oras:v1.2.2
+          command: [sh, -ceu, "cp /bin/oras /shared/oras"]
+          volumeMounts:
+            - { name: shared-bin, mountPath: /shared }
+        - name: model-pull
+          image: hangxie/ray-vllm:v0.17.0
+          # CephFS root must be writable for the lockfile + model dirs.
+          securityContext: { runAsUser: 0, runAsGroup: 0 }
+          env:
+            - { name: HARBOR_REGISTRY,              value: harbor.xiehang.com }
+            - { name: HARBOR_PROJECT,               value: llm-models }
+            - { name: HF_HUB_DISABLE_PROGRESS_BARS, value: "1" }
+            # model-pull.sh reads MODEL_IDS when it is set, so no RayService and
+            # no kubectl/yq here.
+            - { name: MODEL_IDS, value: openai/whisper-large-v3-turbo }
+            - name: HF_TOKEN
+              valueFrom: { secretKeyRef: { name: hf-token, key: token } }
+            - name: HARBOR_USERNAME
+              valueFrom: { secretKeyRef: { name: harbor-credentials, key: username } }
+            - name: HARBOR_PASSWORD
+              valueFrom: { secretKeyRef: { name: harbor-credentials, key: password } }
+          command: [bash, /scripts/model-pull.sh]
+          volumeMounts:
+            - { name: model-pull, mountPath: /scripts/model-pull.sh, subPath: model-pull.sh }
+            - { name: llm-models, mountPath: /mnt/models }
+            - { name: shared-bin, mountPath: /shared }
+            - { name: host-ca,    mountPath: /etc/ssl/certs, readOnly: true }
+      containers:
+        # The image's Whisper pipeline config sets eager mode, one sequence,
+        # 2048 batched tokens and 0.83 GPU memory for a 6 GiB card.
+        - name: speech-engine
+          image: hangxie/ray-vllm:v0.17.0
+          command: [vllm, serve]
+          args:
+            - /mnt/models/openai/whisper-large-v3-turbo
+            - --omni
+            - --host
+            - "0.0.0.0"
+            - --port
+            - "8111"
+            - --served-model-name
+            - whisper
+            - --dtype
+            - float16
+          env:
+            - { name: HF_HUB_OFFLINE, value: "1" }
+            - { name: OMP_NUM_THREADS, value: "2" }
+            - { name: MAX_JOBS, value: "2" }
+            - { name: VLLM_NO_USAGE_STATS, value: "1" }
+          resources:
+            requests: { cpu: "1", memory: "4Gi", nvidia.com/gpu: "1" }
+            limits:   { cpu: "4", memory: "10Gi", nvidia.com/gpu: "1" }
+          ports:
+            # Named metrics: vLLM serves /metrics on this port, and Alloy
+            # discovers scrape targets by port name.
+            - { name: metrics, containerPort: 8111, protocol: TCP }
+          startupProbe:
+            httpGet: { path: /health, port: metrics }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 90
+          livenessProbe:
+            httpGet: { path: /health, port: metrics }
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /health, port: metrics }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - { name: llm-models, mountPath: /mnt/models, readOnly: true }
+            - { name: dshm, mountPath: /dev/shm }
+      volumes:
+        - { name: model-pull, configMap: { name: ray-model-pull } }
+        - { name: dshm,       emptyDir: { medium: Memory } }
+        - { name: llm-models, persistentVolumeClaim: { claimName: llm-models } }
+        - { name: shared-bin, emptyDir: {} }
+        - { name: host-ca,    hostPath: { path: /etc/ssl/certs, type: Directory } }
+---
+# Port 8000 with a `metrics` port name keeps the rest of the wiring intact:
+# oauth2-proxy's --upstream and the HTTPRoute below both address it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ray-stt
+  namespace: ray-stt
+  labels:
+    app.kubernetes.io/name: ray-stt
+spec:
+  selector:
+    app.kubernetes.io/name: ray-stt
+  ports:
+    - { name: metrics, port: 8000, targetPort: metrics }
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -257,7 +211,7 @@ spec:
   hostnames:
     - "stt.homelab.xiehang.com"
   rules:
-    # Machine clients use Authorino. The recorder uses the browser login below.
+    # Machine clients use Authorino. Browser requests fall through to the login below.
     - matches:
         - path:
             type: PathPrefix
@@ -276,21 +230,27 @@ spec:
               port: 50051
             grpc: {}
       backendRefs:
-        - name: ray-stt-serve-svc
+        - name: ray-stt
           port: 8000
-    # /v1/health and FastAPI's doc routes are public.
+    # /health and FastAPI's default doc routes are public.
     - matches:
         - path:
             type: Exact
-            value: /v1/health
+            value: /health
         - path:
             type: Exact
             value: /openapi.json
         - path:
             type: Exact
             value: /docs
+        - path:
+            type: Exact
+            value: /docs/oauth2-redirect
+        - path:
+            type: Exact
+            value: /redoc
       backendRefs:
-        - name: ray-stt-serve-svc
+        - name: ray-stt
           port: 8000
     - backendRefs:
         - name: stt-oauth2-proxy
