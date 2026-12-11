@@ -1,15 +1,21 @@
-# ray-tts namespace contents — Qwen3-TTS voice cloning (serve_tts in
-# hangxie/ray-voice) as its own RayService and Argo CD app, so it upgrades,
-# restarts and fails independently of ray-stt and ray-vllm. One card per TTS
-# replica on the GPU node: a replica peaks at 5.4 of 6 GB. Reference voices
-# come from the Harbor artifact llm-models/tts-voices:latest, the model from
-# this namespace's llm-models PVC (components/ray-model-pull).
+# ray-tts namespace contents — Qwen3-TTS speech generation as its own Deployment
+# and Argo CD app, so it upgrades, restarts and fails independently of ray-stt and
+# ray-vllm. One GPU worker: vLLM-Omni serves OpenAI's speech API on
+# /v1/audio/speech and /v1/audio/voices, and that engine is the whole service —
+# no Ray, no Serve app, no CPU frontend. The model comes from this namespace's
+# llm-models PVC (components/ray-model-pull).
+#
+# The engine's named voices are its own state, so they are not in Git. It reads
+# them as prebuilt profiles on the model PVC under .speech-profiles/, which a
+# model upgrade orphans: after changing the model, or after changing the voices,
+# re-encode them with a pod that mounts llm-models and the voices artifact and
+# runs tts-encode-voices from this directory. The engine only reads them, so its
+# model mount stays read-only.
 #
 # Operator workflow:
 #   - Enable/disable: the `ray-tts` line in workloads-raw.yaml. The GPU node's
-#     two cards are shared by ray-vllm (both), ray-tts (one per TTS replica)
-#     and ray-stt (one); enabled apps must not ask for more than two.
-#     The model PVC survives a disable.
+#     two cards are shared by ray-vllm (both), ray-tts (one) and ray-stt (one);
+#     enabled apps must not ask for more than two. The model PVC survives a disable.
 #   - Change voices: a push replaces the whole artifact, so start from what is
 #     there. <name>.txt is the exact transcript of <name>.wav.
 #       vault kv get -field=password homelab/harbor/llm-models | oras login \
@@ -20,39 +26,55 @@
 #       oras pull harbor.xiehang.com/llm-models/tts-voices:latest -o tts-voices
 #       # add/replace pairs in tts-voices/, then push every pair from there
 #       cd tts-voices && oras push harbor.xiehang.com/llm-models/tts-voices:latest *.wav *.txt
-#       kubectl -n ray-tts delete pod -l ray.io/group=tts-worker
+#       # Continue with the re-encode procedure below.
+#   - Re-encode the voices, on the GPU node (a few minutes, no GPU needed):
+#       encoder=$(kubectl -n ray-tts create -o name -f - <<'EOF'
+#       apiVersion: v1
+#       kind: Pod
+#       metadata: { generateName: tts-encode-voices-, namespace: ray-tts }
+#       spec:
+#         restartPolicy: Never
+#         nodeName: worker-4
+#         tolerations: [{ key: gpu, operator: Equal, value: "true", effect: NoSchedule }]
+#         initContainers:
+#           - name: voices-pull
+#             image: ghcr.io/oras-project/oras:v1.2.2
+#             env:
+#               - { name: VOICES_REF, value: harbor.xiehang.com/llm-models/tts-voices:latest }
+#               - name: HARBOR_USERNAME
+#                 valueFrom: { secretKeyRef: { name: harbor-credentials, key: username } }
+#               - name: HARBOR_PASSWORD
+#                 valueFrom: { secretKeyRef: { name: harbor-credentials, key: password } }
+#             command:
+#               - sh
+#               - -ceu
+#               - echo "${HARBOR_PASSWORD}" | oras pull -u "${HARBOR_USERNAME}" --password-stdin "${VOICES_REF}" --output /mnt/voices
+#             volumeMounts: [{ name: voices, mountPath: /mnt/voices }]
+#         containers:
+#           - name: encode
+#             image: hangxie/ray-voice:v0.17.0
+#             securityContext: { runAsUser: 0, runAsGroup: 0 }
+#             env: [{ name: HF_HUB_OFFLINE, value: "1" }]
+#             command: [bash, /scripts/encode-voices.sh]
+#             resources: { requests: { cpu: "1", memory: "6Gi" }, limits: { memory: "10Gi" } }
+#             volumeMounts:
+#               - { name: script, mountPath: /scripts, readOnly: true }
+#               - { name: llm-models, mountPath: /mnt/models }
+#               - { name: voices, mountPath: /mnt/voices, readOnly: true }
+#         volumes:
+#           - { name: script, configMap: { name: tts-encode-voices } }
+#           - { name: llm-models, persistentVolumeClaim: { claimName: llm-models } }
+#           - { name: voices, emptyDir: {} }
+#       EOF
+#       )
+#       kubectl -n ray-tts wait --for=jsonpath='{.status.phase}'=Succeeded --timeout=30m "$encoder" &&
+#         kubectl -n ray-tts rollout restart deploy/ray-tts
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: ray-tts
   namespace: ray-tts
----
-# model-pull reads the model list from the live RayService.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: ray-tts
-  namespace: ray-tts
-rules:
-  - apiGroups: ["ray.io"]
-    resources: ["rayservices"]
-    resourceNames: ["ray-tts"]
-    verbs: ["get", "list"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: ray-tts
-  namespace: ray-tts
-subjects:
-  - kind: ServiceAccount
-    name: ray-tts
-    namespace: ray-tts
-roleRef:
-  kind: Role
-  name: ray-tts
-  apiGroup: rbac.authorization.k8s.io
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
@@ -96,8 +118,8 @@ spec:
         key: huggingface/api-token
         property: token
 ---
-# The model is ~4.3 GiB. Kept when the app is disabled (Delete=false), so
-# re-enabling skips the pull.
+# The model is ~4.3 GiB, and the prebuilt voice profiles go beside it. Kept when
+# the app is disabled (Delete=false), so re-enabling skips the pull.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -112,150 +134,134 @@ spec:
     requests:
       storage: 10Gi
 ---
-apiVersion: ray.io/v1
-kind: RayService
+# One replica: a single card, and the engine batches one request at a time.
+apiVersion: apps/v1
+kind: Deployment
 metadata:
   name: ray-tts
   namespace: ray-tts
+  labels:
+    app.kubernetes.io/name: ray-tts
 spec:
-  serviceUnhealthySecondThreshold: 1800
-  deploymentUnhealthySecondThreshold: 1800
-  # Same reason as ray-vllm: a second RayCluster's workers could never get the
-  # GPU node's cards, so an upgrade would deadlock. Costs a short outage.
-  upgradeStrategy:
-    type: None
-  serveConfigV2: |
-    applications:
-      - name: tts
-        route_prefix: /
-        import_path: serve_tts:app
-        runtime_env:
-          env_vars:
-            TTS_MODEL: "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
-            TTS_MODEL_DIR: "/mnt/models/Qwen/Qwen3-TTS-12Hz-1.7B-Base"
-            TTS_VOICES_DIR: /mnt/voices
-            # One card; the other runs ray-stt. "2" uses both when ray-stt is off.
-            TTS_NUM_REPLICAS: "1"
-            TTS_MAX_QUEUED_REQUESTS: "4"
-            HF_HUB_OFFLINE: "1"
-  rayClusterConfig:
-    enableInTreeAutoscaling: true
-    headGroupSpec:
-      rayStartParams:
-        dashboard-host: "0.0.0.0"
-      template:
-        spec:
-          containers:
-            - name: ray-head
-              image: hangxie/ray-voice:v0.16.0
-              resources:
-                requests: { cpu: "2", memory: "4Gi" }
-                limits:   { cpu: "2", memory: "8Gi" }
-              ports:
-                - { name: gcs,       containerPort: 6379 }
-                - { name: dashboard, containerPort: 8265 }
-                - { name: serve,     containerPort: 8000 }
-                - { name: metrics,   containerPort: 8080 }
-              volumeMounts:
-                - { name: dshm, mountPath: /dev/shm }
-          volumes:
-            - { name: dshm, emptyDir: { medium: Memory } }
-    workerGroupSpecs:
-      - groupName: tts-worker
-        replicas: 0
-        minReplicas: 0
-        maxReplicas: 2
-        rayStartParams:
-          num-gpus: "1"
-          # The image's TTS deployment asks for this custom resource.
-          resources: '"{\"tts\": 1}"'
-        template:
-          spec:
-            serviceAccountName: ray-tts
-            nodeSelector:
-              feature.node.kubernetes.io/pci-0300_10de.present: "true"
-            tolerations:
-              - { key: gpu, operator: Equal, value: "true", effect: NoSchedule }
-            initContainers:
-              - name: oras-installer
-                image: ghcr.io/oras-project/oras:v1.2.2
-                command: [sh, -ceu, "cp /bin/oras /shared/oras"]
-                volumeMounts:
-                  - { name: shared-bin, mountPath: /shared }
-              - name: kubectl-installer
-                image: alpine/kubectl:1.36.1
-                command: [sh, -ceu, 'cp "$(command -v kubectl)" /shared/kubectl']
-                volumeMounts:
-                  - { name: shared-bin, mountPath: /shared }
-              - name: yq-installer
-                image: mikefarah/yq:4
-                command: [sh, -ceu, "cp /usr/bin/yq /shared/yq"]
-                volumeMounts:
-                  - { name: shared-bin, mountPath: /shared }
-              - name: model-pull
-                image: hangxie/ray-voice:v0.16.0
-                # CephFS root must be writable for the lockfile + model dirs.
-                securityContext: { runAsUser: 0, runAsGroup: 0 }
-                env:
-                  - { name: HARBOR_REGISTRY,              value: harbor.xiehang.com }
-                  - { name: HARBOR_PROJECT,               value: llm-models }
-                  - { name: HF_HUB_DISABLE_PROGRESS_BARS, value: "1" }
-                  - { name: RAYSERVICE_NAME,              value: ray-tts }
-                  - { name: RAYSERVE_APP,                 value: tts }
-                  - { name: MODELS_VAR,                   value: TTS_MODEL }
-                  - name: HF_TOKEN
-                    valueFrom: { secretKeyRef: { name: hf-token, key: token } }
-                  - name: HARBOR_USERNAME
-                    valueFrom: { secretKeyRef: { name: harbor-credentials, key: username } }
-                  - name: HARBOR_PASSWORD
-                    valueFrom: { secretKeyRef: { name: harbor-credentials, key: password } }
-                command: [bash, /scripts/model-pull.sh]
-                volumeMounts:
-                  - { name: model-pull,   mountPath: /scripts/model-pull.sh, subPath: model-pull.sh }
-                  - { name: llm-models,   mountPath: /mnt/models }
-                  - { name: shared-bin,   mountPath: /shared }
-                  - { name: host-ca,      mountPath: /etc/ssl/certs, readOnly: true }
-              # Reference voices (WAV + exact transcript pairs) are private recordings
-              # kept out of Git; Harbor is their source of truth.
-              - name: voices-pull
-                image: ghcr.io/oras-project/oras:v1.2.2
-                env:
-                  - { name: VOICES_REF, value: harbor.xiehang.com/llm-models/tts-voices:latest }
-                  - name: HARBOR_USERNAME
-                    valueFrom: { secretKeyRef: { name: harbor-credentials, key: username } }
-                  - name: HARBOR_PASSWORD
-                    valueFrom: { secretKeyRef: { name: harbor-credentials, key: password } }
-                command:
-                  - sh
-                  - -ceu
-                  - |
-                    echo "${HARBOR_PASSWORD}" | oras pull -u "${HARBOR_USERNAME}" --password-stdin \
-                      "${VOICES_REF}" --output /mnt/voices
-                    ls /mnt/voices/*.wav >/dev/null || { echo "ERROR: no voices in ${VOICES_REF}" >&2; exit 1; }
-                    echo "Pulled $(ls /mnt/voices/*.wav | wc -l) voices from ${VOICES_REF}"
-                volumeMounts:
-                  - { name: voices,  mountPath: /mnt/voices }
-                  - { name: host-ca, mountPath: /etc/ssl/certs, readOnly: true }
-            containers:
-              - name: ray-worker
-                image: hangxie/ray-voice:v0.16.0
-                resources:
-                  # A replica holds ~2.6-3.0 GiB of host RAM (model, CUDA context, torch).
-                  requests: { cpu: "2", memory: "4Gi", nvidia.com/gpu: "1" }
-                  limits:   { cpu: "4", memory: "6Gi", nvidia.com/gpu: "1" }
-                ports:
-                  - { name: metrics, containerPort: 8080, protocol: TCP }
-                volumeMounts:
-                  - { name: dshm,       mountPath: /dev/shm }
-                  - { name: llm-models, mountPath: /mnt/models, readOnly: true }
-                  - { name: voices,     mountPath: /mnt/voices, readOnly: true }
-            volumes:
-              - { name: model-pull,   configMap: { name: ray-model-pull } }
-              - { name: dshm,         emptyDir: { medium: Memory } }
-              - { name: llm-models,   persistentVolumeClaim: { claimName: llm-models } }
-              - { name: voices,       emptyDir: {} }
-              - { name: shared-bin,   emptyDir: {} }
-              - { name: host-ca,      hostPath: { path: /etc/ssl/certs, type: Directory } }
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ray-tts
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ray-tts
+    spec:
+      serviceAccountName: ray-tts
+      nodeSelector:
+        feature.node.kubernetes.io/pci-0300_10de.present: "true"
+      tolerations:
+        - { key: gpu, operator: Equal, value: "true", effect: NoSchedule }
+      initContainers:
+        - name: oras-installer
+          image: ghcr.io/oras-project/oras:v1.2.2
+          command: [sh, -ceu, "cp /bin/oras /shared/oras"]
+          volumeMounts:
+            - { name: shared-bin, mountPath: /shared }
+        - name: model-pull
+          image: hangxie/ray-vllm:v0.17.0
+          # CephFS root must be writable for the lockfile + model dirs.
+          securityContext: { runAsUser: 0, runAsGroup: 0 }
+          env:
+            - { name: HARBOR_REGISTRY,              value: harbor.xiehang.com }
+            - { name: HARBOR_PROJECT,               value: llm-models }
+            - { name: HF_HUB_DISABLE_PROGRESS_BARS, value: "1" }
+            # model-pull.sh reads MODEL_IDS when it is set, so no RayService and
+            # no kubectl/yq here.
+            - { name: MODEL_IDS, value: Qwen/Qwen3-TTS-12Hz-0.6B-Base }
+            - name: HF_TOKEN
+              valueFrom: { secretKeyRef: { name: hf-token, key: token } }
+            - name: HARBOR_USERNAME
+              valueFrom: { secretKeyRef: { name: harbor-credentials, key: username } }
+            - name: HARBOR_PASSWORD
+              valueFrom: { secretKeyRef: { name: harbor-credentials, key: password } }
+          command: [bash, /scripts/model-pull.sh]
+          volumeMounts:
+            - { name: model-pull, mountPath: /scripts/model-pull.sh, subPath: model-pull.sh }
+            - { name: llm-models, mountPath: /mnt/models }
+            - { name: shared-bin, mountPath: /shared }
+            - { name: host-ca,    mountPath: /etc/ssl/certs, readOnly: true }
+      containers:
+        - name: speech-engine
+          image: hangxie/ray-vllm:v0.17.0
+          command: [vllm, serve]
+          args:
+            - /mnt/models/Qwen/Qwen3-TTS-12Hz-0.6B-Base
+            - --omni
+            - --host
+            - "0.0.0.0"
+            - --port
+            - "8111"
+            - --served-model-name
+            - tts
+            # custom_voice_dir is a pipeline-wide deploy field, so it needs no
+            # flag of its own; it is set per stage because a stage inherits
+            # nothing it is not listed in. Both stages fit one 6 GiB card: 0.62
+            # leaves room for the talker's weights and the second stage's KV
+            # cache.
+            - --stage-overrides
+            - >-
+              {"0":{"gpu_memory_utilization":0.62,"max_model_len":2048,"max_num_seqs":1,"enforce_eager":true,
+                    "custom_voice_dir":"/mnt/models/.speech-profiles"},
+               "1":{"gpu_memory_utilization":0.25,"max_num_seqs":1,"enforce_eager":true}}
+          env:
+            - { name: HF_HUB_OFFLINE, value: "1" }
+            - { name: OMP_NUM_THREADS, value: "2" }
+            - { name: MAX_JOBS, value: "2" }
+            - { name: VLLM_NO_USAGE_STATS, value: "1" }
+          resources:
+            requests: { cpu: "1", memory: "7Gi", nvidia.com/gpu: "1" }
+            limits:   { cpu: "4", memory: "10Gi", nvidia.com/gpu: "1" }
+          ports:
+            # Named metrics: vLLM serves /metrics on this port, and Alloy
+            # discovers scrape targets by port name.
+            - { name: metrics, containerPort: 8111, protocol: TCP }
+          startupProbe:
+            httpGet: { path: /health, port: metrics }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 90
+          livenessProbe:
+            httpGet: { path: /health, port: metrics }
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /health, port: metrics }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - { name: llm-models, mountPath: /mnt/models, readOnly: true }
+            - { name: dshm, mountPath: /dev/shm }
+      volumes:
+        - { name: model-pull, configMap: { name: ray-model-pull } }
+        - { name: dshm,       emptyDir: { medium: Memory } }
+        - { name: llm-models, persistentVolumeClaim: { claimName: llm-models } }
+        - { name: shared-bin, emptyDir: {} }
+        - { name: host-ca,    hostPath: { path: /etc/ssl/certs, type: Directory } }
+---
+# Port 8000 with a `metrics` port name keeps the rest of the wiring intact:
+# oauth2-proxy's --upstream and the HTTPRoute below both address it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ray-tts
+  namespace: ray-tts
+  labels:
+    app.kubernetes.io/name: ray-tts
+spec:
+  selector:
+    app.kubernetes.io/name: ray-tts
+  ports:
+    - { name: metrics, port: 8000, targetPort: metrics }
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -297,13 +303,13 @@ spec:
               port: 50051
             grpc: {}
       backendRefs:
-        - name: ray-tts-serve-svc
+        - name: ray-tts
           port: 8000
-    # /v1/health and FastAPI's default doc routes are public and stay outside SSO and bearer auth.
+    # /health and FastAPI's default doc routes are public and stay outside SSO and bearer auth.
     - matches:
         - path:
             type: Exact
-            value: /v1/health
+            value: /health
         - path:
             type: Exact
             value: /openapi.json
@@ -317,7 +323,7 @@ spec:
             type: Exact
             value: /redoc
       backendRefs:
-        - name: ray-tts-serve-svc
+        - name: ray-tts
           port: 8000
     - backendRefs:
         - name: tts-oauth2-proxy

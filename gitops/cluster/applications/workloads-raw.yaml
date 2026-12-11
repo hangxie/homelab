@@ -19,16 +19,16 @@ spec:
           # (including PVCs) are deleted on the next Argo sync.
           - name: dbeaver
           - name: mysql
-          # Ray Serve on the GPU node's two cards: ray-vllm takes both, ray-tts
-          # one per TTS replica (TTS_NUM_REPLICAS), ray-stt one. Enable apps
-          # that fit in two cards. Their model and compile-cache PVCs are
-          # Delete=false and survive a disable, so switching back starts warm.
+          # GPU workloads on the GPU node's two cards: ray-vllm takes both, and
+          # each speech service takes one for its vLLM engine. Enable apps that
+          # fit in two cards. Their model and compile-cache PVCs are Delete=false
+          # and survive a disable, so switching back starts warm.
           # - name: ray-vllm
           - name: ray-tts
           - name: ray-stt
           # Voice chat: CPU only, needs ray-tts and ray-stt.
           - name: ray-vchat
-          # Meeting notes: CPU only, needs ray-stt.
+          # Meeting notes: CPU only, needs ray-stt for transcription.
           - name: ray-meeting
   template:
     metadata:

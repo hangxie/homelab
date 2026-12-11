@@ -11,14 +11,6 @@ resources:
   - stt.yaml
   - oauth2-proxy.yaml
   - networkpolicy.yaml
-  - route-ray-dashboard.yaml
 
 components:
   - ../../../components/ray-model-pull
-
-configMapGenerator:
-  - name: stt-speaker-fetch
-    files:
-      - fetch-speakers.py
-    options:
-      disableNameSuffixHash: true

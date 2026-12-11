@@ -12,3 +12,11 @@ resources:
   - oauth2-proxy.yaml
   - networkpolicy.yaml
   - route-ray-dashboard.yaml
+
+configMapGenerator:
+  # Mounted by name from the RayService's init container, so no hash suffix.
+  - name: meeting-speaker-models
+    files:
+      - speaker-checksums.txt
+    options:
+      disableNameSuffixHash: true

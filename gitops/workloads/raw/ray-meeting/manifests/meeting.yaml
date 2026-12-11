@@ -1,4 +1,6 @@
-# CPU-only meeting notes page and WebSocket relay to Whisper.
+# CPU-only meeting notes page and WebSocket relay to Whisper. Speaker labels
+# run here too: the two ONNX speaker models are mounted from the Harbor cache
+# into an emptyDir the init container fills, since they cost no GPU.
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
@@ -36,15 +38,37 @@ spec:
         runtime_env:
           env_vars:
             MEETING_STT_URL: "https://stt.homelab.xiehang.com/v1"
+            MEETING_SEGMENTATION_MODEL: "/speakers/segmentation.onnx"
+            MEETING_VERIFICATION_MODEL: "/speakers/wespeaker_en_voxceleb_resnet34_LM.onnx"
   rayClusterConfig:
     headGroupSpec:
       rayStartParams:
         dashboard-host: "0.0.0.0"
       template:
         spec:
+          # The speaker models are two ONNX files; pull them from the Harbor
+          # cache before the head builds the app, and check they are intact.
+          initContainers:
+            - name: speaker-models
+              image: ghcr.io/oras-project/oras:v1.2.2
+              command:
+                - sh
+                - -ec
+                - >-
+                  oras pull ${SPEAKER_REF} -o /speakers
+                  && cd /speakers && sha256sum -c /tools/speaker-checksums.txt
+              env:
+                # The pair ray-stt cached for its own diarization, under a tag
+                # of their checksums, so an update cannot swap them silently.
+                - name: SPEAKER_REF
+                  value: harbor.xiehang.com/llm-models/stt-speakers:53c33c18d1bd7dcd16c57b3e1eb47fd824eacf8adb97f0990d6dafd0636b6e69
+              volumeMounts:
+                - { name: speaker-data, mountPath: /speakers }
+                - { name: model-tools, mountPath: /tools, readOnly: true }
+                - { name: host-ca, mountPath: /etc/ssl/certs, readOnly: true }
           containers:
             - name: ray-head
-              image: hangxie/ray-voice:v0.16.0
+              image: hangxie/ray-voice:v0.17.0
               # Read on the head and passed to the replica through Meeting.bind();
               # kept out of serveConfigV2, which the RayService status echoes.
               env:
@@ -60,8 +84,12 @@ spec:
                 - { name: metrics,   containerPort: 8080 }
               volumeMounts:
                 - { name: dshm, mountPath: /dev/shm }
+                - { name: speaker-data, mountPath: /speakers, readOnly: true }
           volumes:
             - { name: dshm, emptyDir: { medium: Memory } }
+            - { name: model-tools, configMap: { name: meeting-speaker-models } }
+            - { name: speaker-data, emptyDir: {} }
+            - { name: host-ca, hostPath: { path: /etc/ssl/certs, type: Directory } }
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute

@@ -100,8 +100,6 @@ clients:
       - https://hdfs.homelab.xiehang.com/oauth2/callback
       - https://spark-history.homelab.xiehang.com/oauth2/callback
       - https://ray-dashboard.homelab.xiehang.com/oauth2/callback
-      - https://ray-tts-dashboard.homelab.xiehang.com/oauth2/callback
-      - https://ray-stt-dashboard.homelab.xiehang.com/oauth2/callback
       - https://ray-vchat-dashboard.homelab.xiehang.com/oauth2/callback
       - https://ray-meeting-dashboard.homelab.xiehang.com/oauth2/callback
       - https://clickhouse.homelab.xiehang.com/oauth2/callback
