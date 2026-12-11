@@ -429,7 +429,8 @@ TTS (`https://tts.homelab.xiehang.com/v1`, Qwen3-TTS on vLLM-Omni in `ray-tts`) 
 
 - **What runs:** one GPU pod per service. vLLM-Omni serves OpenAI's speech API itself; there is no Ray cluster and no CPU frontend, so the engine's routes are the whole API.
 - **API:** `/v1/audio/speech`, `/v1/audio/voices` and `/v1/models` with an `Authorization: Bearer <PAT>` header need a machine user with the `tts-user` or `admin` role (see API bearer tokens below). `scripts/txt2mp3.py` and `scripts/txt2m4b.py` talk to `/v1/audio/speech`; voice chat's picker fills from `/v1/audio/voices`.
-- **Public:** `/health` and FastAPI's doc routes (`/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`) need no auth.
+- **Public:** `/health`, `/version` and FastAPI's doc routes (`/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`) need no auth.
+- **Console:** `/` redirects to voice chat's `/tts/`, a page with every parameter of `/v1/audio/speech` and the engine's vLLM version and model; voice chat relays it with its own token.
 - **Login:** everything else needs a Zitadel login (through OAuth2 Proxy) with the homelab project's `admin` or `viewer` role; a session lasts 12h. Sign out at `https://tts.homelab.xiehang.com/oauth2/sign_out`, which ends the TTS and the Zitadel session.
 - **Voices:** named voices are prebuilt profiles on the model PVC under `.speech-profiles/`, not in Git. After a model or voice change, re-encode them with `encode-voices.sh` in `ray-tts/manifests/` — the pod to run is in the header of `tts.yaml` — then `kubectl -n ray-tts rollout restart deploy/ray-tts`.
 - **First deploy:** run `scripts/seed-vault.sh` (creates `ray/tts-oidc`), then `scripts/seed-zitadel.sh` (registers the `ray-tts` client and writes `oidc/ray-tts`).
@@ -440,13 +441,14 @@ STT (`https://stt.homelab.xiehang.com/v1`, Whisper large-v3-turbo on vLLM-Omni i
 - **API:** clients can send a machine bearer token with the `stt-user` or `admin` role to `/v1/audio/transcriptions`. Voice chat and meeting notes call it that way through the Gateway.
 - **Login:** the host's remaining paths fall through to OAuth2 Proxy, which needs a Zitadel login.
 - **First deploy:** seed `ray/stt-oidc` with `scripts/seed-vault.sh`, then run `scripts/seed-zitadel.sh` to register the callback and populate `oidc/ray-stt`.
-- **Public:** `/health`, `/docs` and `/openapi.json` need no auth.
+- **Public:** `/health`, `/version`, `/docs` and `/openapi.json` need no auth.
+- **Console:** `/` redirects to voice chat's `/stt/`, a page with every parameter of `/v1/audio/transcriptions` and `/v1/audio/translations` and the engine's vLLM version and model; voice chat relays it with its own token.
 
 Voice chat (`https://vchat.homelab.xiehang.com/`, `serve_chat` in `ray-vchat`) access:
 
-- **Login:** the page and `/api` need a Zitadel login (through OAuth2 Proxy) with the `homelab` project's `admin` or `viewer` role, as for TTS. Sign out at `/oauth2/sign_out`.
+- **Login:** the page, `/api`, and the TTS and STT consoles at `/tts/` and `/stt/` need a Zitadel login (through OAuth2 Proxy) with the `homelab` project's `admin` or `viewer` role, as for TTS. The consoles reach TTS and STT as `ray-vchat`, so that login is enough to use both APIs from the browser. Sign out at `/oauth2/sign_out`.
 - **Public:** `/health` needs no auth.
-- **Backends:** STT and TTS through the Gateway as the `ray-vchat` machine user (PAT in Vault `api-keys/ray-vchat`), the LLM on the AI host's llama.cpp. It needs `ray-tts` and `ray-stt` enabled. The page speaks 24 kHz PCM and streams it in the turn's NDJSON events.
+- **Backends:** STT and TTS through the Gateway as the `ray-vchat` machine user (PAT in Vault `api-keys/ray-vchat`), the LLM on the AI host's llama.cpp. It needs `ray-tts` and `ray-stt` enabled. TTS streams 24 kHz PCM; the page plays it as PCM or as Opus the replica encodes, in the turn's NDJSON events. OAuth2 Proxy waits up to 120 s for an answer, for a long whole clip from the TTS console.
 - **First deploy:** run `scripts/seed-vault.sh` (creates `ray/vchat-oidc`), then `scripts/seed-zitadel.sh` (registers the `ray-vchat` client and machine user, writes `oidc/ray-vchat` and `api-keys/ray-vchat`).
 
 Meeting notes (`https://meeting.homelab.xiehang.com/`, `serve_meeting` in `ray-meeting`) access:

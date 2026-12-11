@@ -67,6 +67,8 @@ spec:
             - --reverse-proxy=true
             - --http-address=0.0.0.0:4180
             - --upstream=http://ray-vchat-serve-svc:8000/
+            # A whole TTS clip from the /tts/ console is answered only once generated: about 30 s for 80 s of audio.
+            - --upstream-timeout=120s
             - --cookie-name=__Host-ray-vchat
             - --cookie-secure=true
             - --cookie-httponly=true
