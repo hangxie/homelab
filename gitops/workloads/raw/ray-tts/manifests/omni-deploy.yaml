@@ -1,0 +1,23 @@
+# vLLM-Omni deploy config for Qwen3-TTS: the image's tuned defaults (CUDA graphs,
+# streamed codec chunks), resized for one 6 GiB card and one request at a time.
+# Eager mode ran 1.4x slower than playback; graphs run at about 0.36x.
+base_config: /home/ray/anaconda3/lib/python3.12/site-packages/vllm_omni/deploy/qwen3_tts.yaml
+custom_voice_dir: /mnt/models/.speech-profiles
+
+connectors:
+  connector_of_shared_memory:
+    extra:
+      # The default 1-frame first chunk plays 80 ms and then waits ~0.6 s for the
+      # next 25 frames; 12 frames covers that wait.
+      initial_codec_chunk_frames: 12
+
+stages:
+  # Both stages share the card: 0.62 leaves room for the talker's weights and
+  # the second stage's KV cache.
+  - stage_id: 0
+    gpu_memory_utilization: 0.62
+    max_model_len: 2048
+    max_num_seqs: 1
+  - stage_id: 1
+    gpu_memory_utilization: 0.25
+    max_num_seqs: 1
