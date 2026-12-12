@@ -104,6 +104,7 @@ clients:
       - https://ray-meeting-dashboard.homelab.xiehang.com/oauth2/callback
       - https://clickhouse.homelab.xiehang.com/oauth2/callback
       - https://dbeaver.homelab.xiehang.com/oauth2/callback
+      - https://headlamp.homelab.xiehang.com/oauth2/callback
       - https://ceph.homelab.xiehang.com/oauth2/callback
 
 # API clients: no login, only token introspection with client id/secret (basic
