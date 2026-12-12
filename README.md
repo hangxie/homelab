@@ -583,48 +583,99 @@ vault kv put homelab/harbor/jars \
 
 ### Single sign-on
 
-Zitadel (`https://zitadel.homelab.xiehang.com`) is the identity provider. Argo CD deploys it as two apps: `zitadel-config` (wave 640: ExternalSecrets and the database bootstrap Job) and `zitadel` (wave 650: the chart). It connects to `postgres-cluster-rw` directly, not through the pooler.
+Zitadel (`https://zitadel.homelab.xiehang.com`) is the identity provider.
 
-Zitadel has no config files for login providers or users, so `scripts/zitadel.template.yaml` lists them and `scripts/seed-zitadel.sh` applies it through the API, using the `iam-admin-pat` token that Zitadel's setup Job writes into the `zitadel` namespace. The script is idempotent and runs at the end of `bootstrap-k8s.yml`; run it by hand after editing the template:
+- **Deployment:** Argo CD manages `zitadel-config` (wave 640: ExternalSecrets and DB bootstrap Job) and `zitadel` (wave 650: chart). It connects directly to `postgres-cluster-rw`, not the pooler.
+- **Configuration as code:** Zitadel has no config files for providers, users, or clients. `scripts/zitadel.template.yaml` declares them and `scripts/seed-zitadel.sh` applies them via the API using the `iam-admin-pat` Secret (written by the setup Job in `zitadel`).
+- **Running the script:** Idempotent; runs at the end of `bootstrap-k8s.yml`, and by hand after template edits:
 
 ```bash
 scripts/seed-zitadel.sh   # needs VAULT_ADDR + VAULT_TOKEN and kubectl access
 ```
 
-- Sign-up: anyone can sign up through GitHub or Google. A first login links by verified email to a user pre-created from the template, or else creates an account with no role grant. The `homelab` project requires a role to log in to any app (`projectRoleCheck`), so a new account can only see its own Zitadel profile until an admin grants `viewer` or `admin` in the console. The script leaves users not in the template alone: removing an entry does not delete the user (delete it in the console), and console-made users and grants are lost on a rebuild.
-- Apps: each app is an OIDC client in the Zitadel project `homelab`, listed under `clients:` in the template. A login needs a role grant on the project (`roles:` per user); the roles (`admin`, `viewer`) reach apps as a `groups` list claim, added by the `groupsClaim` Action the script manages (Zitadel's own roles claim is a map most apps cannot read); only grants on `homelab` count, so a role in another project never reaches the claim. The script writes each client's id/secret to Vault `oidc/<app>` when it creates the client, or Vault holds a stale client id or no secret. Zitadel never returns a secret, so a wrong one cannot be detected: `scripts/seed-zitadel.sh --regenerate` mints fresh secrets for all clients and is the recovery. Apps read them through an ExternalSecret, which refreshes hourly, so restart the app after a new secret. Apps keep their local admin login as break-glass where they can run it alongside SSO; kafka-ui, JupyterHub, Superset and Airflow cannot, so they are Zitadel-only.
-- Apps without OIDC (Hubble UI, Alloy, HDFS, Spark history, the Ray dashboards, ClickHouse, CloudBeaver, Headlamp): the route's `ExternalAuth` filter (`protocol: HTTP`) asks the shared OAuth2 Proxy in `gitops/platform/oauth2-proxy` (`--upstream=static://200`) about every request. A valid session cookie gets 200 (the only status Envoy HTTP ext_authz accepts) and the request reaches the app; anything else, `/oauth2/callback` included, gets OAuth2 Proxy's own response, so its login redirects and `Set-Cookie` reach the browser. Envoy forwards only Host, Method, Path, Content-Length and Authorization to an HTTP auth service, so the filter must list `allowedHeaders: [cookie, x-forwarded-proto, x-forwarded-host]`, else every callback fails with "Unable to find a valid CSRF token". It must also list `allowedResponseHeaders: [x-auth-request-email]`: left unset, Cilium copies every header of the 200 reply onto the request, and its `Content-Type: text/plain` breaks JSON POSTs (Ceph returns 415, CloudBeaver "incorrect content type"). Cilium drops auth-service headers on allowed requests, so keep `--cookie-refresh=0`. It admits only the `admin` role, for every app behind it. When a session expires, background API calls receive login redirects and the UI may show errors; reload the page to sign in again. ClickHouse keeps its own password behind it, and Headlamp keeps its Kubernetes ServiceAccount token login behind it so control-plane auth stays separate from Zitadel. Alloy and ClickHouse have in-cluster clients on the same pods, so they have no Gateway-only policy yet and pods can still reach them directly (#215). To add an app: the filter on its route, a `from` entry for its namespace in `03-referencegrant.yaml`, its `https://<host>/oauth2/callback` in the `oauth2-proxy` client's `redirectUris`, and a network policy that admits only the Gateway (entity `ingress`) to the app, so pods cannot skip the login.
-- Ceph dashboard: Tentacle's OAuth2 SSO mode takes the user (`sub`, the Zitadel user ID) and roles (`groups`; `admin` maps to its `administrator`) from a JWT in the `X-Access-Token` header, without checking the signature. Its route therefore uses its own OAuth2 Proxy (`20-ceph-oauth2-proxy.yaml`, alpha config, same Zitadel client) whose 200 carries the session's access token as `X-Access-Token`, which Envoy writes over any value the client sent. The route also strips cookies, since the dashboard prefers a `token` cookie, and an old local-login cookie would return 500. The `ceph-dashboard-gateway-only` policy denies port 7000 on the mgr pods to everything but the Gateway. The PostSync Job `ceph-dashboard-setup` turns SSO on at every sync of `rook-ceph-cluster`. It also writes the SSO settings to the mgr store itself, because Tentacle's first `sso enable oauth2` saves them without `roles_path` and every login gets 403 after the next mgr restart. Users are created at login, named by Zitadel user ID. The local `admin` cannot sign in while SSO is on.
-- CloudBeaver: signs in the proxy's user with its `reverseProxy` provider, so there is no second login. The route passes `X-Auth-Request-Email` and sets `X-Team: admin` (the proxy admits only `admin`); an init container in `dbeaver.yaml` enables the provider in the runtime config on the PVC at every start, creating the file on a fresh workspace (CloudBeaver merges it over its main config), so SSO works from the first start. A user is created on first login. Its Gateway-only network policy is what stops a pod from sending the headers itself.
-- Sessions: every login lasts at most 12h. Zitadel cannot end an app's own session, and a Zitadel logout does not revoke refresh tokens, so a logout does not reach apps; instead the template caps tokens (`oidcSettings`) and Zitadel's own login (`loginPolicy`) at 12h, and each app caps its own session at 12h (e.g. Grafana's `login_maximum_lifetime_duration`). Exception: kafka-ui only has a 30m idle timeout. An idle session bounces to Zitadel, so its 12h login still applies, but nonstop use can outlast 12h.
-- Revoking access: removing a user's role (`roles:` in the template, then the script) or deactivating the user in the Zitadel console blocks new logins and silent re-logins at once, but apps map roles at login and keep their sessions until their cap. To cut a privileged user off sooner, also end the app session: Grafana (Administration → Users → the user → force logout), Open WebUI (Admin Panel → Users: change role or delete), Superset and Airflow (List Users: remove the role or deactivate the user), JupyterHub (Admin: stop the server and delete the user), kafka-ui (restart the pod; sessions live in memory). Argo CD and Trino validate the token locally, so it stays usable until it expires, at most 12h; Argo CD's local `admin` can still act in the meantime.
-- Break-glass: the local `admin` login works when GitHub and Google are down, in Zitadel and, through its `admin` role on `homelab`, in every app. Its password is `homelab/zitadel/admin` in Vault, applied only when Zitadel's database is created. See [Break-glass access](#break-glass-access) for when Zitadel itself is down.
-- Rebuild: Zitadel's state lives in Postgres, so a Reset or Nuke loses it; the setup Job and `seed-zitadel.sh` recreate everything from Git and Vault, and provider logins re-link by email.
-- `zitadel/masterkey` encrypts Zitadel's data at rest. Never rotate it on a live database; only change it together with a fresh database.
+- **Rebuild:** Zitadel state lives in Postgres and is lost on Reset or Nuke. The setup Job and `seed-zitadel.sh` recreate everything from Git and Vault, and provider logins re-link by email.
+- **Encryption key:** `zitadel/masterkey` encrypts Zitadel's data at rest. Never rotate it on a live database; only change it with a fresh database.
+
+#### Users, roles, and clients
+
+- **Sign-up:** Anyone can sign up through GitHub or Google. First login links by verified email to a template user, or creates an account with no role grant.
+- **Access gate:** The `homelab` project enforces `projectRoleCheck`. Accounts without a role can only view their Zitadel profile until an admin grants `viewer` or `admin` in the console.
+- **Console-managed users:** `seed-zitadel.sh` leaves unlisted users alone. Removing a template entry does not delete the user (delete them in the console), and console-made users and grants do not survive a rebuild.
+- **Group claims:** The `groupsClaim` Action (managed by `seed-zitadel.sh`) copies `homelab` project roles (`admin`, `viewer`) into a flat `groups` list claim because most apps cannot parse Zitadel's native role map. Grants on other projects are ignored.
+- **Client secrets:** `seed-zitadel.sh` writes each client's `client-id` and `client-secret` to Vault `oidc/<app>` on creation or when Vault is missing or stale. Zitadel never returns an existing secret; run `scripts/seed-zitadel.sh --regenerate` to mint fresh secrets for all clients, then force-sync ExternalSecrets (normally hourly) and restart the apps.
+
+| Mode | Apps | Allowed roles | Notes |
+|---|---|---|---|
+| Native OIDC (local break-glass) | Grafana, Open WebUI, Argo CD, Trino | `admin`, `viewer` | Trino web UI is SSO-only; CLI/JDBC keeps password auth |
+| Native OIDC (Zitadel-only) | kafka-ui, JupyterHub, Superset, Airflow | `admin`, `viewer` | No concurrent local login; see [Break-glass access](#break-glass-access) |
+| Shared OAuth2 Proxy | Hubble UI, Alloy, HDFS, Spark history, Ray dashboards, ClickHouse, CloudBeaver, Headlamp | `admin` | ClickHouse keeps its password; Headlamp keeps SA tokens (control-plane auth stays separate); CloudBeaver uses header SSO |
+| Dedicated OAuth2 Proxy | Ceph dashboard, Ray voice apps (`ray-tts`, `ray-stt`, `ray-vchat`, `ray-meeting`) | Ceph: `admin`; Ray voice: `admin`, `viewer` | Ceph passes a JWT header; Ray voice apps allow `viewer` |
+
+#### Shared OAuth2 Proxy
+
+- **How it works:** Routes call `gitops/platform/oauth2-proxy` (`--upstream=static://200`) through a Cilium Gateway HTTP `ExternalAuth` filter. Valid session cookies get `200` (allowed); all other requests, including `/oauth2/callback`, return OAuth2 Proxy's redirect and `Set-Cookie` to the browser.
+- **Required request headers:** Set `allowedHeaders: [cookie, x-forwarded-proto, x-forwarded-host]`. Envoy only forwards `Host`, `Method`, `Path`, `Content-Length`, and `Authorization` by default; omitting these breaks callbacks with "Unable to find a valid CSRF token".
+- **Required response headers:** Set `allowedResponseHeaders: [x-auth-request-email]`. Leaving it unset copies every `200` header onto the upstream request, and `Content-Type: text/plain` breaks JSON POSTs (Ceph `415`, CloudBeaver content-type error).
+- **Cookie refresh:** Keep `--cookie-refresh=0` because Cilium drops auth-service headers on allowed requests.
+- **Expired sessions:** Background API calls receive login redirects and the UI may show errors; reload the page to sign in again.
+- **Network policy gap:** Alloy and ClickHouse share pods with in-cluster callers, so they do not have Gateway-only policies yet (#215).
+- **Adding an app:**
+  1. Add the `ExternalAuth` filter to the app's `HTTPRoute`.
+  2. Add the app's namespace to `gitops/platform/oauth2-proxy/03-referencegrant.yaml`.
+  3. Add `https://<host>/oauth2/callback` to `oauth2-proxy`'s `redirectUris` in `scripts/zitadel.template.yaml` and run `scripts/seed-zitadel.sh`.
+  4. Add a Gateway-only `CiliumNetworkPolicy` (`fromEntities: [ingress]`) so in-cluster pods cannot skip the proxy.
+
+#### App-specific SSO notes
+
+- **CloudBeaver (`dbeaver`):**
+  - Uses its `reverseProxy` provider on `X-Auth-Request-Email` with `X-Team: admin` set by the route (single login; user created on first visit).
+  - An init container in `dbeaver.yaml` enables `reverseProxy` in the PVC runtime config on every start (creating the file on a fresh workspace).
+  - A Gateway-only `CiliumNetworkPolicy` stops pods from spoofing those headers.
+- **Ceph dashboard (`rook-ceph`):**
+  - Tentacle reads the user (`sub`, Zitadel user ID) and roles (`groups`; `admin` maps to `administrator`) from a JWT in `X-Access-Token` without verifying its signature.
+  - Uses a dedicated proxy (`20-ceph-oauth2-proxy.yaml`, alpha config, same Zitadel client) that returns the session access token in `X-Access-Token`, overwriting any client-supplied value.
+  - The route strips `Cookie` because the dashboard prefers a `token` cookie, and a stale local-login cookie causes `500`.
+  - `ceph-dashboard-gateway-only` restricts port `7000` on mgr pods to the Gateway.
+  - PostSync Job `ceph-dashboard-setup` enables SSO on every `rook-ceph-cluster` sync and writes the settings to the mgr store directly (Tentacle's `sso enable oauth2` omits `roles_path`, causing `403` after a mgr restart).
+  - Users are created on first login by Zitadel user ID; local `admin` is disabled while SSO is on.
+
+#### Sessions and revoking access
+
+- **12h session cap:** Zitadel cannot end app sessions and logout does not revoke refresh tokens. Instead, `oidcSettings`, `loginPolicy`, and each app cap logins at 12h.
+- **Exception:** `kafka-ui` only has a 30m idle timeout. Idle sessions bounce to Zitadel (12h cap), but continuous use can outlast 12h.
+- **Immediate block:** Remove a user's `roles:` in the template (and re-run `seed-zitadel.sh`) or deactivate them in Zitadel to stop new logins and silent re-logins immediately.
+- **Ending active sessions early:** Apps map roles at login and keep open sessions until expiry. Cut off a session sooner per app:
+
+| App | How to end an active session |
+|---|---|
+| Grafana | Administration → Users → select user → Force logout |
+| Open WebUI | Admin Panel → Users → change role or delete |
+| Superset, Airflow | List Users → remove role or deactivate user |
+| JupyterHub | Admin → stop server and delete user |
+| kafka-ui | Restart the pod (sessions live in memory) |
+| Argo CD, Trino | Tokens validate locally until 12h expiry (Argo CD local `admin` still works) |
 
 #### Break-glass access
 
-Sessions already open keep working until their cap (12h; kafka-ui until 30m idle). For new logins, pick the case:
+Open sessions keep working until their cap (12h; `kafka-ui` until 30m idle). For new logins:
 
-**GitHub or Google unreachable, Zitadel up.** Sign in on Zitadel's login page with the local username `admin` instead of a provider button; its password is `homelab/zitadel/admin` in Vault. It holds the `admin` role on `homelab` (`admin.roles` in the template), so every app accepts it through SSO as usual. Nothing to redeploy.
+- **GitHub or Google down, Zitadel up:** Sign in on Zitadel's login page as local `admin` (password in Vault `homelab/zitadel/admin`). It holds the `admin` role on `homelab`, so every app accepts it with no redeploy.
+- **Zitadel down (apps with local login or port-forward):** `kubectl homelab list dashboards` prints stored local credentials:
 
-**Zitadel down.** Apps that keep a local login next to SSO need nothing special; `kubectl homelab list dashboards` prints their credentials:
-
-| App | Local login |
+| App | Access while Zitadel is down |
 |---|---|
-| Grafana | the form on the login page |
-| Open WebUI | the form on the login page |
-| Argo CD | local `admin` (UI or CLI) |
-| Trino | password over CLI/JDBC; the web UI is SSO-only |
-| Hubble UI | none; `kubectl -n kube-system port-forward svc/hubble-ui 12000:80` skips the Gateway |
-| Ceph dashboard | `kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph dashboard sso disable`, then `kubectl -n rook-ceph port-forward svc/rook-ceph-mgr-dashboard 7000` and the local `admin`. The next sync of `rook-ceph-cluster` turns SSO back on, so remove its `syncPolicy.automated` first |
-| Other apps behind OAuth2 Proxy | `kubectl port-forward` to the app's Service skips the Gateway; ClickHouse then asks for its password, CloudBeaver for its local admin |
+| Grafana, Open WebUI | Local form on the login page |
+| Argo CD | Local `admin` (UI or CLI) |
+| Trino | Password over CLI/JDBC (web UI is SSO-only) |
+| Hubble UI | `kubectl -n kube-system port-forward svc/hubble-ui 12000:80` |
+| Ceph dashboard | Pause `rook-ceph-cluster` auto-sync, run `kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph dashboard sso disable`, then `kubectl -n rook-ceph port-forward svc/rook-ceph-mgr-dashboard 7000` and sign in as local `admin` |
+| Other OAuth2 Proxy apps | `kubectl port-forward` to the app Service (ClickHouse asks for its password, CloudBeaver for its local admin, Headlamp for an SA token) |
 
-kafka-ui, JupyterHub, Superset and Airflow are SSO-only and have no stored local password, so a local login is switched on by hand:
+- **Zitadel down (SSO-only apps: kafka-ui, JupyterHub, Superset, Airflow):** Switch on a temporary local login by hand:
 
-1. Stop Argo CD from reverting the change: remove `syncPolicy.automated` from `root` and the app, and for `wl-*` apps first add the app to `ignoreApplicationDifferences` on the `workloads-helm` ApplicationSet (as in AGENTS.md's change workflow).
-2. Make up a password for the session (`PW="$(openssl rand -base64 30)"`) and switch the app:
-   - kafka-ui: drop the SSO config file and use the form login.
+1. Pause Argo CD sync: remove `syncPolicy.automated` from `root` and the app. For `wl-*` apps, first add the app to `ignoreApplicationDifferences` on the `workloads-helm` ApplicationSet.
+2. Generate a temporary password (`PW="$(openssl rand -base64 30)"`) and switch the app:
+   - **kafka-ui:** Drop the SSO config and enable form login:
      ```bash
      kubectl -n kafka create secret generic kafka-ui-breakglass \
        --from-literal=SPRING_SECURITY_USER_PASSWORD="${PW}"
@@ -632,7 +683,7 @@ kafka-ui, JupyterHub, Superset and Airflow are SSO-only and have no stored local
        AUTH_TYPE=LOGIN_FORM SPRING_SECURITY_USER_NAME=admin
      kubectl -n kafka set env deploy/kafka-ui --from=secret/kafka-ui-breakglass
      ```
-   - Superset: switch FAB to database login and set the `admin` password.
+   - **Superset:** Switch FAB to database login and reset `admin`:
      ```bash
      kubectl -n superset get secret wl-superset-config -o json \
        | jq '.data["superset_config.py"] |= (@base64d | sub("AUTH_TYPE = AUTH_OAUTH"; "AUTH_TYPE = AUTH_DB") | @base64)' \
@@ -641,7 +692,7 @@ kafka-ui, JupyterHub, Superset and Airflow are SSO-only and have no stored local
      kubectl -n superset exec deploy/wl-superset -c superset -- \
        superset fab reset-password --username admin --password "${PW}"
      ```
-   - Airflow: the same, in the api-server's `webserver_config.py`.
+   - **Airflow:** Switch `webserver_config.py` to database login and reset `admin`:
      ```bash
      kubectl -n airflow get cm wl-airflow-api-server-config -o json \
        | jq '.data["webserver_config.py"] |= sub("AUTH_TYPE = AUTH_OAUTH"; "AUTH_TYPE = AUTH_DB")' \
@@ -650,7 +701,7 @@ kafka-ui, JupyterHub, Superset and Airflow are SSO-only and have no stored local
      kubectl -n airflow exec deploy/wl-airflow-api-server -c api-server -- \
        airflow users reset-password --username admin --password "${PW}"
      ```
-   - JupyterHub: the hub reads its config from `values.yaml` in the `hub` Secret.
+   - **JupyterHub:** Switch the `hub` Secret to `DummyAuthenticator`, then sign in as `admin` with `${PW}`:
      ```bash
      VALUES="$(kubectl -n jupyter get secret hub -o json | jq -r '.data["values.yaml"] | @base64d' \
        | PW="${PW}" yq -y '.hub.config.JupyterHub.authenticator_class = "dummy"
@@ -661,8 +712,7 @@ kafka-ui, JupyterHub, Superset and Airflow are SSO-only and have no stored local
        | kubectl replace -f -
      kubectl -n jupyter rollout restart deploy/hub
      ```
-     Then sign in as `admin` with `${PW}`.
-3. When Zitadel is back, re-enable sync on the app and `root` (and drop the ApplicationSet entry). Argo CD restores the SSO config from Git; delete `kafka-ui-breakglass` by hand.
+3. When Zitadel is back, re-enable sync on the app and `root` (and drop the ApplicationSet entry). Argo CD restores SSO from Git; delete `kafka-ui-breakglass` by hand.
 
 ### Verification
 
