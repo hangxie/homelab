@@ -52,7 +52,7 @@
 #             volumeMounts: [{ name: voices, mountPath: /mnt/voices }]
 #         containers:
 #           - name: encode
-#             image: hangxie/ray-voice:v0.18.0-rc2
+#             image: hangxie/ray-voice:v0.18.0
 #             securityContext: { runAsUser: 0, runAsGroup: 0 }
 #             env: [{ name: HF_HUB_OFFLINE, value: "1" }]
 #             command: [bash, /scripts/encode-voices.sh]
