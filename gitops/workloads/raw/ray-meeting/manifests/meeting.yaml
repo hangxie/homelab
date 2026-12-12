@@ -68,7 +68,7 @@ spec:
                 - { name: host-ca, mountPath: /etc/ssl/certs, readOnly: true }
           containers:
             - name: ray-head
-              image: hangxie/ray-voice:v0.19.0-rc1
+              image: hangxie/ray-voice:v0.19.0
               # Read on the head and passed to the replica through Meeting.bind();
               # kept out of serveConfigV2, which the RayService status echoes.
               env:
