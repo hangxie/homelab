@@ -1662,8 +1662,8 @@ alloy:
         forward_to      = [prometheus.remote_write.mimir.receiver]
       }
 
-      // ── External llama.cpp routers ────────────────────────────────────────────
-      // Media and AI both run llama.cpp in router mode. Every listed model is
+      // ── External llama.cpp router ─────────────────────────────────────────────
+      // Media runs llama.cpp in router mode. Every listed model is
       // scraped with autoload=false, so an idle model answers 400 (up=0) instead
       // of being loaded by the scrape. TargetDown skips this job for that reason;
       // a dead host still pages via external/node and the blackbox probes.
@@ -1693,32 +1693,6 @@ alloy:
         job_name        = "external/llama-cpp"
         scrape_interval = "60s"
         scheme          = "https"
-        metrics_path    = "/metrics"
-        forward_to      = [prometheus.remote_write.mimir.receiver]
-      }
-
-      prometheus.scrape "ai_llama" {
-        clustering {
-          enabled = true
-        }
-        targets = [
-          {
-            "__address__" = "ai.xiehang.com:8080",
-            "instance" = "ai",
-            "model" = "qwen3.5-9b-q8-uncensored",
-            "__param_model" = "qwen3.5-9b-q8-uncensored",
-            "__param_autoload" = "false",
-          },
-          {
-            "__address__" = "ai.xiehang.com:8080",
-            "instance" = "ai",
-            "model" = "qwen3.8-27b-q8",
-            "__param_model" = "qwen3.8-27b-q8",
-            "__param_autoload" = "false",
-          },
-        ]
-        job_name        = "external/llama-cpp"
-        scrape_interval = "60s"
         metrics_path    = "/metrics"
         forward_to      = [prometheus.remote_write.mimir.receiver]
       }
@@ -1861,7 +1835,7 @@ alloy:
           labels  = {scope = "internal"}
         }
 
-        // Media and AI both serve llama.cpp in router mode. These reads check
+        // Media serves llama.cpp in router mode. These reads check
         // availability without submitting inference requests or loading an idle
         // model.
         target {
@@ -1873,18 +1847,6 @@ alloy:
         target {
           name    = "media-llama-models"
           address = "https://llama-cpp.xiehang.com/v1/models"
-          module  = "llama_models"
-          labels  = {scope = "internal"}
-        }
-        target {
-          name    = "ai-llama-health"
-          address = "http://ai.xiehang.com:8080/health"
-          module  = "health_ok"
-          labels  = {scope = "internal"}
-        }
-        target {
-          name    = "ai-llama-models"
-          address = "http://ai.xiehang.com:8080/v1/models"
           module  = "llama_models"
           labels  = {scope = "internal"}
         }

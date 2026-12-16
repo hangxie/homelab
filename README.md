@@ -129,7 +129,7 @@ Alloy monitors three hosts outside the cluster. Their alerts live in `gitops/pla
 | --- | --- | --- |
 | `pi.xiehang.com` | SSH | `job="external/node"` |
 | `media.xiehang.com` | Vault, Harbor, llama.cpp, SSH | `job="external/node"` |
-| `ai.xiehang.com` (macOS) | llama.cpp, SSH | `job="external/node"` (Darwin build) |
+| `ai.xiehang.com` (macOS) | SSH | `job="external/node"` (Darwin build) |
 
 Blackbox probes (embedded in Alloy, scope `internal`, critical after 10 minutes):
 
@@ -138,25 +138,23 @@ Blackbox probes (embedded in Alloy, scope `internal`, critical after 10 minutes)
 | `vault` | `https://vault.xiehang.com/v1/sys/health` | 2xx |
 | `harbor` | `https://harbor.xiehang.com/api/v2.0/health` | 2xx |
 | `media-llama-health` / `-models` | `https://llama-cpp.xiehang.com/health`, `/v1/models` | `{"status": "ok"}` / nonempty model list |
-| `ai-llama-health` / `-models` | `http://ai.xiehang.com:8080/health`, `/v1/models` | `{"status": "ok"}` / nonempty model list |
 | `pi-ssh`, `media-ssh`, `ai-ssh` | port 22 | SSH banner |
 
 - Alloy also probes Grafana and Argo CD through the gateway, the upstreams a rebuild pulls from, and two internet anchors.
 - Probes only check availability. They don't send inference requests, so they don't prove generation works.
-- Dashboards: **Infrastructure → blackbox** (probe status and latency), **node-exporter** (Linux hosts), **AI Host and Inference** (AI host resources plus llama.cpp throughput and queues from both hosts).
+- Dashboards: **Infrastructure → blackbox** (probe status and latency), **node-exporter** (Linux hosts), **AI Host and Inference** (AI host resources plus llama.cpp throughput and queues from media).
 
 #### llama.cpp
 
-Both hosts run llama.cpp in router mode:
+Alloy monitors the llama.cpp router on media. The AI laptop may be offline, so Alloy skips its port 8080.
 
 | Host | Endpoint | Models | Metrics enabled by |
 | --- | --- | --- | --- |
 | media | `https://llama-cpp.xiehang.com` (nginx proxy) | `deepseek-r1-1.5b-q8`, `qwen3.5-4b-q4` | `metrics = 1` in each preset |
-| ai | `http://ai.xiehang.com:8080` | `qwen3.5-9b-q8-uncensored`, `qwen3.8-27b-q8` | `--metrics` in `run.sh` |
 
 - Alloy scrapes each listed model at `/metrics?model=<id>&autoload=false` under `job="external/llama-cpp"`. The bare `/metrics` returns HTTP 400 because it needs a model ID.
 - An idle model answers HTTP 400 (`up=0`) instead of being loaded by the scrape, so `TargetDown` skips this job. A dead host still alerts through `external/node` and the probes.
-- When presets change, update the target list in the matching `prometheus.scrape` block (`media_llama` or `ai_llama`) in Alloy's values.
+- When presets change, update the target list in the `prometheus.scrape "media_llama"` block in Alloy's values.
 - A metrics request on a loaded model may reset llama.cpp's idle timer; check sleep behavior before enabling sleep-based unloading.
 - Queued requests (`ExternalInferenceRequestsDeferred`) warn after 15 minutes.
 
