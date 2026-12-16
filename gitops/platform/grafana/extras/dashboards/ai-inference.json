@@ -1,10 +1,9 @@
 {
   "uid": "ai-inference",
-  "title": "AI Host and Inference",
+  "title": "llama.cpp Inference",
   "tags": [
     "ai",
-    "llama.cpp",
-    "macos"
+    "llama.cpp"
   ],
   "schemaVersion": 39,
   "version": 1,
@@ -40,56 +39,6 @@
   },
   "panels": [
     {
-      "id": 1,
-      "title": "AI host exporter",
-      "description": "1 = scraping successfully; 0 = scrape failed.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "mimir"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 0
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "up{job=\"external/node\",instance=\"ai\"}",
-          "legendFormat": "Host exporter",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "mimir"
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
       "id": 2,
       "title": "Loaded models being scraped",
       "description": "llama.cpp models on media. Every configured model is scraped with autoload disabled; idle models answer HTTP 400 and are hidden, so only successfully scraped (loaded) models appear.",
@@ -100,8 +49,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
-        "x": 12,
+        "w": 24,
+        "x": 0,
         "y": 0
       },
       "targets": [
@@ -140,215 +89,6 @@
       }
     },
     {
-      "id": 3,
-      "title": "CPU utilisation",
-      "description": "",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "mimir"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 8
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "100 - avg(rate(node_cpu_seconds_total{job=\"external/node\",instance=\"ai\",mode=\"idle\"}[$__rate_interval])) * 100",
-          "legendFormat": "CPU",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "mimir"
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
-      "id": 4,
-      "title": "Memory utilisation estimate",
-      "description": "Free and inactive pages are treated as reclaimable. This estimates utilisation, not macOS memory pressure.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "mimir"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 8
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "(1 - (node_memory_free_bytes{job=\"external/node\",instance=\"ai\"} + node_memory_inactive_bytes{job=\"external/node\",instance=\"ai\"}) / node_memory_total_bytes{job=\"external/node\",instance=\"ai\"}) * 100",
-          "legendFormat": "Memory",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "mimir"
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
-      "id": 5,
-      "title": "Data volume available",
-      "description": "APFS writable Data volume; excludes intentionally read-only system snapshots.",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "mimir"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 16
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "node_filesystem_avail_bytes{job=\"external/node\",instance=\"ai\",mountpoint=\"/System/Volumes/Data\"}",
-          "legendFormat": "Available",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "mimir"
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
-      "id": 6,
-      "title": "Memory composition",
-      "description": "",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "mimir"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 16
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "node_memory_active_bytes{job=\"external/node\",instance=\"ai\"}",
-          "legendFormat": "Active",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "mimir"
-          }
-        },
-        {
-          "refId": "B",
-          "expr": "node_memory_compressed_bytes{job=\"external/node\",instance=\"ai\"}",
-          "legendFormat": "Compressed",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "mimir"
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
       "id": 7,
       "title": "Prompt tokens processed",
       "description": "",
@@ -361,7 +101,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 24
+        "y": 8
       },
       "targets": [
         {
@@ -411,7 +151,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 24
+        "y": 8
       },
       "targets": [
         {
@@ -461,7 +201,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 32
+        "y": 16
       },
       "targets": [
         {
@@ -511,7 +251,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 32
+        "y": 16
       },
       "targets": [
         {
@@ -561,7 +301,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 40
+        "y": 24
       },
       "targets": [
         {
@@ -611,7 +351,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 40
+        "y": 24
       },
       "targets": [
         {
@@ -627,124 +367,6 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
-      "id": 13,
-      "title": "Network receive",
-      "description": "",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "mimir"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 48
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum(rate(node_network_receive_bytes_total{job=\"external/node\",instance=\"ai\",device!=\"lo0\"}[$__rate_interval]))",
-          "legendFormat": "Receive",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "mimir"
-          }
-        },
-        {
-          "refId": "B",
-          "expr": "sum(rate(node_network_transmit_bytes_total{job=\"external/node\",instance=\"ai\",device!=\"lo0\"}[$__rate_interval]))",
-          "legendFormat": "Transmit",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "mimir"
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "Bps",
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      }
-    },
-    {
-      "id": 14,
-      "title": "Disk I/O",
-      "description": "",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "mimir"
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 48
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum(rate(node_disk_read_bytes_total{job=\"external/node\",instance=\"ai\"}[$__rate_interval]))",
-          "legendFormat": "Read",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "mimir"
-          }
-        },
-        {
-          "refId": "B",
-          "expr": "sum(rate(node_disk_written_bytes_total{job=\"external/node\",instance=\"ai\"}[$__rate_interval]))",
-          "legendFormat": "Write",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "mimir"
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "Bps",
           "color": {
             "mode": "palette-classic"
           },
