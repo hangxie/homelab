@@ -92,7 +92,7 @@
     {
       "id": 2,
       "title": "Loaded models being scraped",
-      "description": "llama.cpp models on media and AI. Every configured model is scraped with autoload disabled; idle models answer HTTP 400 and are hidden, so only successfully scraped (loaded) models appear.",
+      "description": "llama.cpp models on media. Every configured model is scraped with autoload disabled; idle models answer HTTP 400 and are hidden, so only successfully scraped (loaded) models appear.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
