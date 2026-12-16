@@ -123,13 +123,12 @@ Spark jobs are a separate case. `spec.deps.packages` and `spark.sql.hive.metasto
 
 ### External monitoring
 
-Alloy monitors three hosts outside the cluster. Their alerts live in `gitops/platform/mimir/extras/rules/external.yaml`; cluster node thresholds do not apply to them.
+Alloy monitors two hosts outside the cluster. Their alerts live in `gitops/platform/mimir/extras/rules/external.yaml`; cluster node thresholds do not apply to them.
 
 | Host | Services | Metrics (`node_exporter :9100`, 60s) |
 | --- | --- | --- |
 | `pi.xiehang.com` | SSH | `job="external/node"` |
 | `media.xiehang.com` | Vault, Harbor, llama.cpp, SSH | `job="external/node"` |
-| `ai.xiehang.com` (macOS) | SSH | `job="external/node"` (Darwin build) |
 
 Blackbox probes (embedded in Alloy, scope `internal`, critical after 10 minutes):
 
@@ -138,15 +137,15 @@ Blackbox probes (embedded in Alloy, scope `internal`, critical after 10 minutes)
 | `vault` | `https://vault.xiehang.com/v1/sys/health` | 2xx |
 | `harbor` | `https://harbor.xiehang.com/api/v2.0/health` | 2xx |
 | `media-llama-health` / `-models` | `https://llama-cpp.xiehang.com/health`, `/v1/models` | `{"status": "ok"}` / nonempty model list |
-| `pi-ssh`, `media-ssh`, `ai-ssh` | port 22 | SSH banner |
+| `pi-ssh`, `media-ssh` | port 22 | SSH banner |
 
 - Alloy also probes Grafana and Argo CD through the gateway, the upstreams a rebuild pulls from, and two internet anchors.
 - Probes only check availability. They don't send inference requests, so they don't prove generation works.
-- Dashboards: **Infrastructure → blackbox** (probe status and latency), **node-exporter** (Linux hosts), **AI Host and Inference** (AI host resources plus llama.cpp throughput and queues from media).
+- Dashboards: **Infrastructure → blackbox** (probe status and latency), **node-exporter** (Linux hosts), **llama.cpp Inference** (model throughput and queues on media).
 
 #### llama.cpp
 
-Alloy monitors the llama.cpp router on media. The AI laptop may be offline, so Alloy skips its port 8080.
+Alloy monitors the llama.cpp router on media.
 
 | Host | Endpoint | Models | Metrics enabled by |
 | --- | --- | --- | --- |
@@ -157,13 +156,6 @@ Alloy monitors the llama.cpp router on media. The AI laptop may be offline, so A
 - When presets change, update the target list in the `prometheus.scrape "media_llama"` block in Alloy's values.
 - A metrics request on a loaded model may reset llama.cpp's idle timer; check sleep behavior before enabling sleep-based unloading.
 - Queued requests (`ExternalInferenceRequestsDeferred`) warn after 15 minutes.
-
-#### AI host (macOS)
-
-- node_exporter must accept scrapes from cluster nodes (`192.168.0.210-225`).
-- The memory alert estimates utilisation from total, free and inactive pages. It does not measure macOS memory pressure.
-- Disk alerts check `/System/Volumes/Data`, since the APFS root snapshot is read-only by design.
-- Linux temperature and clock collectors are not assumed to work on macOS.
 
 ### TLS
 
