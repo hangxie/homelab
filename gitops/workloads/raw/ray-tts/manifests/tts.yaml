@@ -98,6 +98,8 @@ metadata:
     app.kubernetes.io/name: ray-tts
 spec:
   replicas: 1
+  # Allow cold model pulls and CPU encoding before the 15-minute GPU startup probe.
+  progressDeadlineSeconds: 3600
   strategy:
     type: Recreate
   selector:
@@ -153,12 +155,18 @@ spec:
           command:
             - sh
             - -ceu
-            - echo "${HARBOR_PASSWORD}" | oras pull -u "${HARBOR_USERNAME}" --password-stdin "${VOICES_REF}" --output /mnt/voices
+            - |
+              # An init retry sees the previous attempt's emptyDir.
+              rm -rf /mnt/voices/references
+              echo "${HARBOR_PASSWORD}" | oras pull -u "${HARBOR_USERNAME}" --password-stdin "${VOICES_REF}" --output /mnt/voices/references
           volumeMounts: [{ name: voices, mountPath: /mnt/voices }]
         - name: encode-voices
-          image: hangxie/ray-voice:v0.19.0
+          image: &encoderImage hangxie/ray-voice:v0.19.0
           securityContext: { runAsUser: 0, runAsGroup: 0 }
-          env: [{ name: HF_HUB_OFFLINE, value: "1" }]
+          env:
+            - { name: HF_HUB_OFFLINE, value: "1" }
+            - { name: ENCODER_IMAGE, value: *encoderImage }
+            - { name: VOICES_DIR, value: /mnt/voices/references }
           command: [bash, /scripts/encode-voices.sh]
           resources: { requests: { cpu: "1", memory: "6Gi" }, limits: { memory: "10Gi" } }
           volumeMounts:

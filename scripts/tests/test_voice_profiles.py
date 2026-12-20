@@ -21,7 +21,7 @@ class VoiceProfilesTest(unittest.TestCase):
             directory.mkdir()
         # Stop at the boundary between cache validation and model loading.
         (root / "torch.py").write_text("raise SystemExit('loading encoder')")
-        self.env = dict(os.environ, MODEL_DIR=str(self.model), VOICES_DIR=str(self.refs),
+        self.env = dict(PATH=os.environ["PATH"], ENCODER_IMAGE="test:1", MODEL_DIR=str(self.model), VOICES_DIR=str(self.refs),
                         PROFILES_DIR=str(self.cache), PYTHONPATH=str(root))
         self.weight = self.model / "model.safetensors"
         self.weight.write_bytes(b"model")
@@ -32,6 +32,10 @@ class VoiceProfilesTest(unittest.TestCase):
         self.profile.write_bytes(b"profile")
         self.manifest = self.cache / "custom_voice_manifest.json"
         self.manifest.write_text(json.dumps({
+            "schema_version": 1,
+            "model_type": "qwen3_tts",
+            "encoder_sha256": hashlib.sha256(ENCODER.read_bytes()).hexdigest(),
+            "encoder_image": self.env["ENCODER_IMAGE"],
             "model": str(self.model),
             "weights": {self.weight.name: self.weight.stat().st_mtime_ns},
             "sources": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in self.refs.iterdir()},
@@ -65,3 +69,32 @@ class VoiceProfilesTest(unittest.TestCase):
         result = self.run_encoder()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("one transcript per voice", result.stderr)
+
+    def test_schema_script_and_image_changes_invalidate_profiles(self):
+        original = json.loads(self.manifest.read_text())
+        for key in ("schema_version", "encoder_sha256", "encoder_image"):
+            with self.subTest(key=key):
+                self.manifest.write_text(json.dumps({**original, key: "old"}))
+                self.assertIn("loading encoder", self.run_encoder().stderr)
+
+    def test_empty_last_transcript_preserves_cache(self):
+        (self.refs / "zzz.wav").write_bytes(b"audio")
+        (self.refs / "zzz.txt").write_text("   \n")
+        result = self.run_encoder()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("zzz.wav has no transcript", result.stderr)
+        self.assertEqual(self.profile.read_bytes(), b"profile")
+
+    def test_prune_only_unreferenced_generated_profiles_after_verification(self):
+        orphan = self.cache / ("a" * 64 + ".safetensors")
+        other = self.cache / "unrelated.safetensors"
+        orphan.touch()
+        other.touch()
+        self.profile.write_bytes(b"corrupt")
+        self.assertNotEqual(self.run_encoder().returncode, 0)
+        self.assertTrue(orphan.exists())
+        self.profile.write_bytes(b"profile")
+        self.assertEqual(self.run_encoder().returncode, 0)
+        self.assertFalse(orphan.exists())
+        self.assertTrue(self.profile.exists())
+        self.assertTrue(other.exists())

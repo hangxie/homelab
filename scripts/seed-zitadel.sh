@@ -443,6 +443,10 @@ ensure_machine() {
     '{queries: [{userNameQuery: {userName: $u, method: "TEXT_QUERY_METHOD_EQUALS"}}]}')" \
     | jq -r '.result[0].userId // empty')"
   token="$(vault kv get -field=token "${KV_MOUNT}/${vault_path}" 2>/dev/null || true)"
+  # A failed marker write must leave a missing account safe to recreate.
+  if [[ -z "${id}" || -z "${token}" ]]; then
+    python3 "${SCRIPT_DIR}/refresh_zitadel.py" --machines --mark-pending "${vault_path}"
+  fi
   if [[ -z "${id}" ]]; then
     echo ">>> Creating machine user ${name}"
     id="$(api POST /management/v1/users/machine "$(jq -nc --arg n "${name}" \
@@ -457,14 +461,15 @@ ensure_machine() {
       else
         echo "Error: the PAT in ${KV_MOUNT}/${vault_path} is not a live PAT of ${name}. Rotate it by hand:" >&2
         echo "    add a PAT in the console (Users > Service Accounts > ${name}), then" >&2
+        echo "    python3 scripts/refresh_zitadel.py --machines --mark-pending ${vault_path} &&" >&2
         echo "    vault kv put ${KV_MOUNT}/${vault_path} token=-   # paste it, then Ctrl-D" >&2
+        echo "    scripts/seed-zitadel.sh" >&2
         MACHINE_ERRORS=$((MACHINE_ERRORS + 1))
       fi
       return
     fi
   fi
   echo ">>> Issuing the first PAT for ${name} into ${KV_MOUNT}/${vault_path}"
-  python3 "${SCRIPT_DIR}/refresh_zitadel.py" --machines --mark-pending "${vault_path}"
   created="$(api POST "/management/v1/users/${id}/pats" '{}')"
   # Through stdin, so the token never shows up in a process listing.
   jq -c '{token}' <<<"${created}" | vault kv put "${KV_MOUNT}/${vault_path}" - >/dev/null
