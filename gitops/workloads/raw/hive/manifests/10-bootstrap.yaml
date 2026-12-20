@@ -13,6 +13,7 @@ metadata:
     argocd.argoproj.io/sync-wave: "-1"
 spec:
   backoffLimit: 10
+  activeDeadlineSeconds: 3600
   template:
     spec:
       restartPolicy: OnFailure
@@ -44,6 +45,13 @@ spec:
                 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname='hive')\gexec
               GRANT ALL PRIVILEGES ON DATABASE hive TO hive;
               SQL
+
+              # Keep later sync waves waiting until the application can use PgBouncer.
+              until PGPASSWORD="${HIVE_PASSWORD}" timeout 10s psql -X -w -v ON_ERROR_STOP=1 \
+                  -h postgres-cluster-pooler-rw.postgres-cluster.svc -U hive -d hive \
+                  -c 'SELECT 1' >/dev/null; do
+                sleep 15
+              done
 ---
 # The warehouse bucket. An ObjectBucketClaim would mint its own RGW user and
 # could not reach the CephObjectStoreUser/hive credentials the metastore
