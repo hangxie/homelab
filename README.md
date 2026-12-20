@@ -169,6 +169,8 @@ CNPG owns PostgreSQL's private CA, server keys, replication certificates and ren
 
 The trust-manager chart is pinned to v0.26.0. Its source Secret reads are confined to `postgres-cluster`, and its ConfigMap permissions/caches are scoped to the listed client namespaces plus its own `cert-manager` namespace. Secret targets and the default internet CA package are disabled. The Bundle's namespace selector names only database clients. This distributes non-secret trust data and does not introduce another persistent credential source. On a fresh bootstrap, the existing Applications create their namespaces; trust-manager's cross-namespace Roles and the Bundle reconcile once those namespaces and CNPG's CA exist. Database bootstrap Jobs wait for the generated ConfigMap mount. Root Application waves stagger creation but do not gate child-app health, so Argo retries missing dependencies until they converge.
 
+Grafana, Airflow, JupyterHub, Open WebUI, Superset and Hive wait for PgBouncer during deployment. Each database bootstrap Job runs the administrative SQL on the primary, then retries `SELECT 1` through the read-write pooler using the application's own credentials and verified TLS. Argo CD holds later sync waves, including Airflow migrations, until the query succeeds. Each Job has one hour to finish, including database setup. Unrelated applications can deploy independently.
+
 | Client | Native TLS and trust |
 |---|---|
 | Grafana | lib/pq `ssl_mode=verify-full`, mounted CA; rw pooler |
