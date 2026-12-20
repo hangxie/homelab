@@ -2,6 +2,8 @@
 
 import base64
 import json
+import os
+import subprocess
 from pathlib import Path
 import sys
 import unittest
@@ -214,3 +216,44 @@ class RefreshTest(unittest.TestCase):
         self.assertEqual(self.kube.call_args_list[1:], [
             call("-n", "ray-meeting", "delete", "pod", "active", "--wait=false", "--ignore-not-found")
         ])
+
+
+class MachineSeedTest(unittest.TestCase):
+    def run_machine(self, user, token):
+        script = Path(sync.__file__).with_name("seed-zitadel.sh").read_text()
+        start = script.index("ensure_machine() {")
+        function = script[start:script.index("\n}", start) + 2]
+        harness = """
+set -eu
+SCRIPT_DIR=scripts KV_MOUNT=homelab MACHINE_ERRORS=0
+api() {
+    if [[ "$2" == /v2/users ]]; then
+        jq -nc --arg id "$USER_ID" '{result:[{userId:$id}]}'
+    else
+        echo 'unexpected credential issuance' >&2
+        return 99
+    fi
+}
+vault() { echo "$TOKEN"; }
+ensure_user_grant() { :; }
+pat_valid() { return 1; }
+python3() { echo "$*" >&2; return 42; }
+"""
+        return subprocess.run(
+            ["bash", "-c", harness + function + """\nensure_machine '{"name":"demo","vault":"api-keys/demo"}'"""],
+            env={"PATH": os.environ["PATH"], "USER_ID": user, "TOKEN": token}, text=True, capture_output=True)
+
+    def test_marker_failure_blocks_creation_and_issuance(self):
+        for user, token in [("", "stale"), ("existing", "")]:
+            with self.subTest(user=user):
+                result = self.run_machine(user, token)
+                self.assertEqual(result.returncode, 42, result.stderr)
+                self.assertEqual(result.stderr.strip(), "scripts/refresh_zitadel.py --machines --mark-pending api-keys/demo")
+
+    def test_manual_rotation_instructions(self):
+        result = self.run_machine("existing", "stale")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        mark = result.stderr.index("--machines --mark-pending api-keys/demo")
+        write = result.stderr.index("vault kv put homelab/api-keys/demo")
+        self.assertLess(mark, write)
+        self.assertLess(write, result.stderr.index("scripts/seed-zitadel.sh"))
