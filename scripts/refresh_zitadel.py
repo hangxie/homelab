@@ -14,8 +14,9 @@ def kubectl(*args):
     return subprocess.check_output(["kubectl", *args], text=True)
 
 
-def clients(externals, names):
-    paths = {f"oidc/{name}": name for name in names}
+def clients(externals, names, *, machines=False):
+    paths = {name if machines else f"oidc/{name}": name for name in names}
+    required = {"token"} if machines else {"client-id", "client-secret"}
     for item in externals:
         spec, meta = item["spec"], item["metadata"]
         store = spec.get("secretStoreRef", {})
@@ -25,17 +26,20 @@ def clients(externals, names):
         for field in spec.get("data", []):
             ref = field.get("remoteRef", {})
             path, key = ref.get("key"), ref.get("property")
-            if path in paths and key in ("client-id", "client-secret"):
+            if path in paths and key in required:
                 fields.setdefault(path, {})[key] = field["secretKey"]
         for path, keys in fields.items():
-            if len(keys) != 2:
+            if keys.keys() != required:
                 raise ValueError(f"Incomplete Zitadel mapping for {path}")
             target = spec.get("target", {}).get("name") or meta["name"]
+            # Open WebUI renders the token into a differently named key.
+            if machines and (meta["namespace"], target) == ("openwebui", "openwebui-openai-keys"):
+                keys = {"token": "api-keys"}
             yield paths[path], meta, target, keys
 
 
-def mark_pending(externals, client):
-    for _, meta, _, _ in clients(externals, [client]):
+def mark_pending(externals, client, *, machines=False):
+    for _, meta, _, _ in clients(externals, [client], machines=machines):
         kubectl("-n", meta["namespace"], "annotate", "externalsecret", meta["name"],
                 f"{PENDING}=true", "--overwrite")
 
@@ -72,7 +76,24 @@ def uses_secret(pod, target):
     return False
 
 
+def restart_ray_heads(namespace, target):
+    # These head-only services bind the PAT into the Serve replica at startup.
+    # KubeRay replaces a terminated head without changing the RayService spec.
+    pods = json.loads(kubectl("-n", namespace, "get", "pods", "-l", "ray.io/node-type=head", "-o", "json"))
+    for pod in pods["items"]:
+        meta = pod["metadata"]
+        managed = any(owner["kind"] == "RayCluster" and owner.get("controller")
+                      for owner in meta.get("ownerReferences", []))
+        if managed and not meta.get("deletionTimestamp") and uses_secret(pod["spec"], target):
+            print(f">>> Restarting {namespace}/pod/{meta['name']}", flush=True)
+            kubectl("-n", namespace, "delete", "pod", meta["name"], "--wait=false", "--ignore-not-found")
+
+
 def reload_consumers(namespace, target):
+    if (namespace, target) in {("ray-vchat", "vchat-api-key"), ("ray-meeting", "meeting-api-key")}:
+        restart_ray_heads(namespace, target)
+        return
+
     # Authorino reads credentials when reconciling AuthConfigs.
     if (namespace, target) == ("authorino", "zitadel-introspection"):
         kubectl("-n", namespace, "annotate", "authconfig", "--all", f"homelab/reload={time.time_ns()}", "--overwrite")
@@ -98,7 +119,7 @@ def reload_consumers(namespace, target):
 
 def refresh(client, meta, target, keys, written):
     namespace, name = meta["namespace"], meta["name"]
-    expected = vault_fields(f"oidc/{client}", keys)
+    expected = vault_fields(client if "token" in keys else f"oidc/{client}", keys)
     # A new ExternalSecret can appear after marking and before the Vault write.
     if client not in written and PENDING not in meta.get("annotations", {}) and matches(namespace, target, expected):
         return
@@ -112,12 +133,13 @@ def refresh(client, meta, target, keys, written):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--machines", action="store_true", help="Use machine PAT Vault paths instead of OIDC names")
     parser.add_argument("--mark-pending", metavar="CLIENT")
     parser.add_argument("written", nargs="*")
     args = parser.parse_args()
     externals = json.loads(kubectl("get", "externalsecrets", "-A", "-o", "json"))["items"]
     if args.mark_pending:
-        mark_pending(externals, args.mark_pending)
+        mark_pending(externals, args.mark_pending, machines=args.machines)
     else:
-        for entry in clients(externals, json.load(sys.stdin)):
+        for entry in clients(externals, json.load(sys.stdin), machines=args.machines):
             refresh(*entry, written=set(args.written))

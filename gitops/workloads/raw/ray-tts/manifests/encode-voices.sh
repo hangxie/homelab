@@ -1,6 +1,6 @@
 #!/bin/bash
 # Encode the Harbor voice artifact into the engine's prebuilt profiles.
-# Run on the GPU node, once per model and per voice change (see tts.yaml).
+# Runs offline after the model and reference pulls, before the engine starts.
 set -eu
 
 export MODEL_DIR="${MODEL_DIR:-/mnt/models/Qwen/Qwen3-TTS-12Hz-0.6B-Base}"
@@ -20,21 +20,9 @@ import json
 import os
 from pathlib import Path
 
-import torch
-from qwen_tts import Qwen3TTSModel
-from safetensors.torch import save_file
-
-torch.set_num_threads(2)
 model_dir = Path(os.environ["MODEL_DIR"])
 voices_dir = Path(os.environ["VOICES_DIR"])
 profiles_dir = Path(os.environ["PROFILES_DIR"])
-
-model = Qwen3TTSModel.from_pretrained(str(model_dir), device_map="cpu", dtype=torch.float32)
-# Both are only needed to encode a reference: the talker and the vocoder's
-# decoder load in the engine, not here.
-del model.model.talker
-del model.model.speech_tokenizer.model.decoder
-torch.set_grad_enabled(False)
 
 wavs = sorted(voices_dir.glob("*.wav"))
 if not wavs:
@@ -42,6 +30,53 @@ if not wavs:
 stems = {hashlib.sha256(wav.stem.encode()).hexdigest().lower() for wav in wavs}
 if len(stems) != len(wavs):
     raise SystemExit("ERROR: two voices hash to the same profile name")
+
+if {p.stem for p in voices_dir.glob("*.txt")} != {p.stem for p in wavs}:
+    raise SystemExit("ERROR: expected one transcript per voice recording")
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# Check references and cached profiles before loading the model into memory.
+sources = {p.name: digest(p) for wav in wavs for p in (wav, wav.with_suffix(".txt"))}
+weights = {str(p.relative_to(model_dir)): p.stat().st_mtime_ns for p in model_dir.rglob("*.safetensors")}
+manifest_path = profiles_dir / "custom_voice_manifest.json"
+
+
+def current():
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if (manifest["model"] != str(model_dir) or not weights or manifest["weights"] != weights
+                or manifest["sources"] != sources or set(manifest["voices"]) != {p.stem for p in wavs}):
+            return False
+        for wav in wavs:
+            voice = manifest["voices"][wav.stem]
+            filename = hashlib.sha256(wav.stem.encode()).hexdigest() + ".safetensors"
+            if voice["file"] != filename or digest(profiles_dir / filename) != voice["sha256"]:
+                return False
+        return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+if current():
+    print(f"Reusing {len(wavs)} verified voice profiles")
+    raise SystemExit(0)
+
+import torch
+from qwen_tts import Qwen3TTSModel
+from safetensors.torch import save_file
+
+torch.set_num_threads(2)
+
+model = Qwen3TTSModel.from_pretrained(str(model_dir), device_map="cpu", dtype=torch.float32)
+# Both are only needed to encode a reference: the talker and the vocoder's
+# decoder load in the engine, not here.
+del model.model.talker
+del model.model.speech_tokenizer.model.decoder
+torch.set_grad_enabled(False)
 
 voices = {}
 for number, wav in enumerate(wavs, 1):
@@ -52,10 +87,14 @@ for number, wav in enumerate(wavs, 1):
     embedding = profile.ref_spk_embedding.cpu().float().contiguous()
     codes = profile.ref_code.cpu().int().contiguous()
     name = hashlib.sha256(wav.stem.encode()).hexdigest() + ".safetensors"
-    save_file({"speaker_embedding": embedding, "ref_code": codes}, profiles_dir / name)
+    stage = profiles_dir / ".new-profile"
+    save_file({"speaker_embedding": embedding, "ref_code": codes}, stage)
+    stage.chmod(0o644)
+    os.replace(stage, profiles_dir / name)
     voices[wav.stem] = {
         "name": wav.stem,
         "file": name,
+        "sha256": digest(profiles_dir / name),
         "mode": "icl",
         "embedding_dim": embedding.numel(),
         "ref_code_length": codes.shape[0],
@@ -63,21 +102,19 @@ for number, wav in enumerate(wavs, 1):
     }
     print(f"Encoded {number}/{len(wavs)}: {wav.stem}", flush=True)
 
-# Written last, so a half-run leaves the previous manifest and profiles intact.
+# Publish last. An interrupted run cannot pass the profile checks above.
 manifest = {
     "schema_version": 1,
     "model_type": "qwen3_tts",
     "model": str(model_dir),
+    "sources": sources,
+    "weights": weights,
     "hidden_size": model.model.config.talker_config.hidden_size,
     "voices": voices,
 }
 stage = profiles_dir / ".new-manifest"
 stage.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
-os.replace(stage, profiles_dir / "custom_voice_manifest.json")
-
-# The engine runs as uid 1000, so widen what this script writes: root-only modes
-# read back as missing files. Same fix as model-pull.sh's chmod on the model dirs.
-for path in profiles_dir.iterdir():
-    os.chmod(path, 0o755 if path.is_dir() else 0o644)
-os.chmod(profiles_dir, 0o755)
+stage.chmod(0o644)
+os.replace(stage, manifest_path)
+profiles_dir.chmod(0o755)
 PY
