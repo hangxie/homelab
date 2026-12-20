@@ -1635,10 +1635,10 @@ alloy:
       }
 
       // ── External hosts ────────────────────────────────────────────────────────
-      // node_exporter runs on the hosts themselves (pi 192.168.0.200, media
-      // 192.168.0.201), and Alloy pulls them over the LAN.
+      // node_exporter runs on the hosts themselves (pi 172.27.83.200, media
+      // 172.27.83.201), and Alloy pulls them over the LAN.
       // Cilium tunnel mode masquerades pod egress, so scrapes arrive from the node
-      // IP — 192.168.0.210-225 is what the hosts have to allow, not a pod CIDR.
+      // IP — 172.27.83.210-225 is what the hosts have to allow, not a pod CIDR.
       //
       // Clustering assigns each exporter to a single Alloy pod.
       //

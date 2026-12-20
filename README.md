@@ -332,7 +332,7 @@ ansible-playbook \
   ansible/bootstrap-k8s.yml
 
 # 6. Point DNS at the Gateway VIP.
-#    Add a wildcard A record: *.homelab.xiehang.com -> 192.168.0.219
+#    Add a wildcard A record: *.homelab.xiehang.com -> 172.27.83.219
 ```
 
 ### Secrets
