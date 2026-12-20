@@ -33,7 +33,7 @@
       copy:
         dest: /tmp/kubeadm-config.yaml
         content: |
-          apiVersion: kubeadm.k8s.io/v1beta3
+          apiVersion: kubeadm.k8s.io/v1beta4
           kind: InitConfiguration
           nodeRegistration:
             name: {{ inventory_hostname }}
@@ -45,7 +45,7 @@
           skipPhases:
             - addon/kube-proxy
           ---
-          apiVersion: kubeadm.k8s.io/v1beta3
+          apiVersion: kubeadm.k8s.io/v1beta4
           kind: ClusterConfiguration
           controlPlaneEndpoint: {{ kube_api_control_plane_endpoint }}
           apiServer:
@@ -59,18 +59,23 @@
           etcd:
             local:
               extraArgs:
-                listen-metrics-urls: "http://0.0.0.0:2381"
-                quota-backend-bytes: "8589934592"
+                - name: listen-metrics-urls
+                  value: "http://0.0.0.0:2381"
+                - name: quota-backend-bytes
+                  value: "8589934592"
           scheduler:
             extraArgs:
-              bind-address: "0.0.0.0"
+              - name: bind-address
+                value: "0.0.0.0"
           controllerManager:
             extraArgs:
-              bind-address: "0.0.0.0"
+              - name: bind-address
+                value: "0.0.0.0"
               # Default is 12500, so terminated pods are never collected at
               # homelab scale. An ungraceful power-off leaves a Failed pod per
               # container the kubelet cannot account for on the way back up.
-              terminated-pod-gc-threshold: "50"
+              - name: terminated-pod-gc-threshold
+                value: "50"
           ---
           apiVersion: kubeproxy.config.k8s.io/v1alpha1
           kind: KubeProxyConfiguration
