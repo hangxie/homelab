@@ -37,6 +37,7 @@ esac
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 TEMPLATE="${SCRIPT_DIR}/zitadel.template.yaml"
 REFRESH_CLIENTS=(python3 "${SCRIPT_DIR}/refresh_zitadel.py")
+REFRESH_MACHINES=(python3 "${SCRIPT_DIR}/refresh_zitadel.py" --machines)
 
 ZITADEL_URL="${ZITADEL_URL:-https://zitadel.homelab.xiehang.com}"
 NAMESPACE="zitadel"
@@ -435,7 +436,7 @@ pat_valid() {
 # with --regenerate. An existing user whose Vault PAT is invalid fails the run:
 # rotation is done by hand in the console (README, API bearer tokens).
 ensure_machine() {
-  local machine="$1" name vault_path id token created ns es secret workload
+  local machine="$1" name vault_path id token created
   name="$(jq -r '.name' <<<"${machine}")"
   vault_path="$(jq -r '.vault' <<<"${machine}")"
   id="$(api POST /v2/users "$(jq -nc --arg u "${name}" \
@@ -463,24 +464,11 @@ ensure_machine() {
     fi
   fi
   echo ">>> Issuing the first PAT for ${name} into ${KV_MOUNT}/${vault_path}"
+  python3 "${SCRIPT_DIR}/refresh_zitadel.py" --machines --mark-pending "${vault_path}"
   created="$(api POST "/management/v1/users/${id}/pats" '{}')"
   # Through stdin, so the token never shows up in a process listing.
   jq -c '{token}' <<<"${created}" | vault kv put "${KV_MOUNT}/${vault_path}" - >/dev/null
-  echo ">>> Move the consumer to the new PAT; off-cluster ones read Vault. In-cluster: force-sync, then restart:"
-  while read -r ns es secret; do
-    [[ -n "${ns}" ]] || continue
-    echo "    kubectl -n ${ns} annotate externalsecret ${es} force-sync=\$(date +%s) --overwrite"
-    # The token sits in env or a mounted file, so only a restart picks it up.
-    for workload in $(kubectl -n "${ns}" get deploy,sts -o json | jq -r --arg s "${secret}" '.items[]
-        | select([.spec.template.spec | ((.containers[]?, .initContainers[]?)
-            | (.env[]?.valueFrom.secretKeyRef.name, .envFrom[]?.secretRef.name)), .volumes[]?.secret.secretName]
-          | index($s))
-        | "\(.kind | ascii_downcase)/\(.metadata.name)"'); do
-      echo "    kubectl -n ${ns} rollout restart ${workload}"
-    done
-  done < <(kubectl get externalsecret -A -o json | jq -r --arg k "${vault_path}" \
-    '.items[] | select([.spec.data[]?.remoteRef.key] | index($k))
-      | "\(.metadata.namespace) \(.metadata.name) \(.spec.target.name // .metadata.name)"')
+  REFRESH_MACHINES+=("${vault_path}")
 }
 
 ensure_machines() {
@@ -624,6 +612,7 @@ main() {
   ensure_admin_grant
   ensure_users
   ensure_machines
+  yq -c '[(.machines // [])[].vault]' "${TEMPLATE}" | "${REFRESH_MACHINES[@]}"
   echo
   echo "Zitadel seeding complete."
 }

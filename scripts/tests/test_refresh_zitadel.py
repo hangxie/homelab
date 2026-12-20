@@ -165,3 +165,52 @@ class RefreshTest(unittest.TestCase):
                 self.refresh(["demo"])
         self.assertIn(sync.PENDING + "=true", self.kube.call_args_list[0].args)
         self.assertNotIn(sync.PENDING + "-", self.kube.call_args.args)
+
+    def test_machine_targets_and_pending_retry(self):
+        def external(ns, name, key):
+            return {"metadata": {"namespace": ns, "name": name}, "spec": {
+                "secretStoreRef": {"kind": "ClusterSecretStore", "name": "vault-homelab"},
+                "data": [{"remoteRef": {"key": "api-keys/" + ns, "property": "token"}, "secretKey": key}],
+            }}
+        items = [external("ray-vchat", "vchat-api-key", "token"),
+                 external("openwebui", "openwebui-openai-keys", "vllm"),
+                 external("other", "unrelated", "token")]
+        paths = ["api-keys/ray-vchat", "api-keys/openwebui"]
+        entries = list(sync.clients(items, paths, machines=True))
+        self.assertEqual([e[3] for e in entries], [{"token": "token"}, {"token": "api-keys"}])
+        self.assertFalse(list(sync.clients(items, ["ray-vchat"])))
+        sync.mark_pending(items, paths[0], machines=True)
+        self.kube.assert_called_once_with("-n", "ray-vchat", "annotate", "externalsecret",
+                                          "vchat-api-key", sync.PENDING + "=true", "--overwrite")
+        items[0]["metadata"]["annotations"] = {sync.PENDING: "true"}
+        self.vault.return_value = json.dumps({"data": {"data": {"token": "current"}}})
+        self.kube.return_value = json.dumps({"data": {"token": "Y3VycmVudA=="}})
+        with patch.object(sync, "reload_consumers") as reload:
+            sync.refresh(*entries[0], written=set())
+            reload.assert_called_once_with("ray-vchat", "vchat-api-key")
+        self.assertEqual(self.vault.call_args.args[0][-1], "homelab/api-keys/ray-vchat")
+
+    def test_stale_machine_token_cannot_trigger_restart(self):
+        self.vault.return_value = json.dumps({"data": {"data": {"token": "current"}}})
+        self.kube.return_value = json.dumps({"data": {"token": "old"}})
+        with patch.object(sync.time, "monotonic", side_effect=[0, 121]), patch.object(sync, "reload_consumers") as reload:
+            with self.assertRaises(TimeoutError):
+                sync.refresh("api-keys/ray-meeting", self.meta, "meeting-api-key", {"token": "token"}, set())
+            reload.assert_not_called()
+        self.assertTrue(any(sync.PENDING + "=true" in c.args for c in self.kube.call_args_list))
+
+    def test_only_matching_kuberay_heads_restart(self):
+        def pod(name, secret="meeting-api-key", managed=True, terminating=False):
+            env = {"valueFrom": {"secretKeyRef": {"name": secret}}}
+            return {"metadata": {"name": name, "deletionTimestamp": "now" if terminating else None,
+                                 "ownerReferences": [{"kind": "RayCluster", "controller": managed}]},
+                    "spec": {"containers": [{"env": [env, env]}]}}
+        self.kube.return_value = json.dumps({"items": [
+            pod("active"), pod("unrelated", "other"), pod("unmanaged", managed=False),
+            pod("old", terminating=True),
+        ]})
+        sync.reload_consumers("ray-meeting", "meeting-api-key")
+        self.assertIn("ray.io/node-type=head", self.kube.call_args_list[0].args)
+        self.assertEqual(self.kube.call_args_list[1:], [
+            call("-n", "ray-meeting", "delete", "pod", "active", "--wait=false", "--ignore-not-found")
+        ])
