@@ -1,0 +1,167 @@
+"""Exercise Zitadel Secret delivery without real credentials or a cluster."""
+
+import base64
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import call, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import refresh_zitadel as sync
+
+
+class RefreshTest(unittest.TestCase):
+    def setUp(self):
+        self.meta = {"namespace": "demo", "name": "client"}
+        self.fields = {"client-id": "id", "client-secret": "password"}
+        self.values = {"client-id": "abc", "client-secret": "new"}
+        self.secret = {key: base64.b64encode(self.values[prop].encode()).decode()
+                       for prop, key in self.fields.items()}
+        vault = patch.object(sync.subprocess, "check_output", return_value=json.dumps(
+            {"data": {"data": self.values}}))
+        self.vault = vault.start()
+        self.addCleanup(vault.stop)
+        kubectl = patch.object(sync, "kubectl")
+        self.kube = kubectl.start()
+        self.addCleanup(kubectl.stop)
+
+    def refresh(self, written=()):
+        sync.refresh("demo", self.meta, "login", self.fields, written)
+
+    def test_discovery_only_uses_configured_clients_and_store(self):
+        spec = {"secretStoreRef": {"kind": "ClusterSecretStore", "name": "vault-homelab"},
+                "target": {"name": "login"},
+                "data": [{"remoteRef": {"key": "oidc/demo", "property": key}, "secretKey": dest}
+                         for key, dest in self.fields.items()]}
+        items = [{"metadata": self.meta, "spec": spec}]
+        self.assertEqual(list(sync.clients(items, ["demo"])), [("demo", self.meta, "login", self.fields)])
+        self.assertFalse(list(sync.clients(items, ["other"])))
+        spec["secretStoreRef"]["name"] = "other"
+        self.assertFalse(list(sync.clients(items, ["demo"])))
+
+    def test_current_secret_is_a_noop(self):
+        self.kube.return_value = json.dumps({"data": self.secret})
+        self.refresh()
+        self.assertEqual(self.kube.call_count, 1)
+        self.assertIn("get", self.kube.call_args.args)
+
+    def test_secret_only_rotation_waits_for_both_fields(self):
+        stale = json.dumps({"data": dict(self.secret, password="old")})
+        self.kube.side_effect = [stale, "", stale, json.dumps({"data": self.secret}), ""]
+        with patch.object(sync.time, "sleep") as sleep, patch.object(sync, "reload_consumers") as reload:
+            self.refresh()
+            sleep.assert_called_once_with(2)
+            reload.assert_called_once_with("demo", "login")
+        self.assertIn(sync.PENDING + "-", self.kube.call_args.args)
+
+    def test_timeout_keeps_reload_pending(self):
+        self.kube.return_value = ""
+        with patch.object(sync.time, "monotonic", side_effect=[0, 121]), patch.object(sync, "reload_consumers") as reload:
+            with self.assertRaises(TimeoutError):
+                self.refresh()
+            reload.assert_not_called()
+        self.assertIn(sync.PENDING + "=true", self.kube.call_args_list[1].args)
+        self.assertEqual(self.kube.call_count, 3)
+
+    def test_written_or_pending_reloads_even_if_eso_already_synced(self):
+        self.kube.return_value = json.dumps({"data": self.secret})
+        with patch.object(sync, "reload_consumers") as reload:
+            self.refresh(["demo"])
+            self.meta["annotations"] = {sync.PENDING: "true"}
+            self.refresh()
+            self.assertEqual(reload.call_count, 2)
+
+    def test_restart_only_consumers(self):
+        def deployment(name, env):
+            return {"metadata": {"name": name}, "spec": {"template": {"spec": {"containers": [env]}}}}
+        self.kube.return_value = json.dumps({"items": [
+            deployment("api", {"env": [{"valueFrom": {"secretKeyRef": {"name": "login"}}}]}),
+            deployment("proxy", {"envFrom": [{"secretRef": {"name": "login"}}]}),
+            deployment("other", {"envFrom": [{"secretRef": {"name": "different"}}]}),
+        ]})
+        sync.reload_consumers("demo", "login")
+        self.assertEqual([c.args[-1] for c in self.kube.call_args_list[1:]], ["deployment/api", "deployment/proxy"])
+
+    def test_interrupted_batch_recovers_clients_eso_already_synced(self):
+        names = ["first", "second"]
+        externals = [{
+            "metadata": {"namespace": "demo", "name": name, "annotations": {}},
+            "spec": {
+                "secretStoreRef": {"kind": "ClusterSecretStore", "name": "vault-homelab"},
+                "data": [{"remoteRef": {"key": "oidc/" + name, "property": key}, "secretKey": dest}
+                         for key, dest in self.fields.items()],
+            },
+        } for name in names]
+        annotations = {item["metadata"]["name"]: item["metadata"]["annotations"] for item in externals}
+        delivered = set()
+
+        def cluster(*args):
+            _, _, action, _, name, *_ = args
+            if action == "get":
+                return json.dumps({"data": self.secret}) if name in delivered else ""
+            self.assertEqual(action, "annotate")
+            if sync.PENDING + "=true" in args:
+                annotations[name][sync.PENDING] = "true"
+            elif sync.PENDING + "-" in args:
+                del annotations[name][sync.PENDING]
+
+        self.kube.side_effect = cluster
+        for name in names:
+            sync.mark_pending(externals, name)
+        with patch.object(sync.time, "monotonic", side_effect=[0, 121]), self.assertRaises(TimeoutError):
+            for entry in sync.clients(externals, names):
+                sync.refresh(*entry, written=set(names))
+        self.assertTrue(all(sync.PENDING in annotations[name] for name in names))
+
+        # ESO catches up before the next process starts with an empty write list.
+        delivered.update(names)
+        with patch.object(sync, "reload_consumers") as reload:
+            for entry in sync.clients(externals, names):
+                sync.refresh(*entry, written=set())
+            self.assertEqual(reload.call_args_list, [call("demo", name) for name in names])
+        self.assertTrue(all(sync.PENDING not in annotations[name] for name in names))
+
+    def test_indirect_consumers(self):
+        self.kube.return_value = json.dumps({"items": [{"metadata": {"name": "argocd-server"}}]})
+        sync.reload_consumers("argocd", "argocd-oidc")
+        self.kube.assert_called_with("-n", "argocd", "rollout", "restart", "deployment/argocd-server")
+        sync.reload_consumers("authorino", "zitadel-introspection")
+        self.assertIn("authconfig", self.kube.call_args.args)
+
+    def jupyter_deployments(self):
+        self.vault.return_value = json.dumps({"data": {"data": {"auth-token": "shared"}}})
+        env = {"valueFrom": {"secretKeyRef": {"name": "jupyter-oidc"}}}
+        return json.dumps({"items": [
+            {"metadata": {"name": "hub"}, "spec": {"template": {"spec": {"containers": [{"env": [env]}]}}}},
+            {"metadata": {"name": "proxy"}},
+        ]})
+
+    def test_both_jupyter_restarts_wait_for_proxy_token(self):
+        key = "hub.config.ConfigurableHTTPProxy.auth_token"
+        current = json.dumps({"data": {key: base64.b64encode(b"shared").decode()}})
+        self.kube.side_effect = [self.jupyter_deployments(), json.dumps({"data": {key: "old"}}), current, "", ""]
+        with patch.object(sync.time, "sleep") as sleep:
+            sync.reload_consumers("jupyter", "jupyter-oidc")
+            sleep.assert_called_once_with(2)
+        self.assertEqual(self.vault.call_args.args[0][-1], "homelab/jupyter/proxy-auth")
+        read = call("-n", "jupyter", "get", "secret", "hub", "-o", "json", "--ignore-not-found")
+        self.assertEqual(self.kube.call_args_list[1:], [
+            read, read,
+            call("-n", "jupyter", "rollout", "restart", "deployment/hub"),
+            call("-n", "jupyter", "rollout", "restart", "deployment/proxy"),
+        ])
+
+    def test_missing_proxy_token_blocks_both_restarts(self):
+        self.kube.side_effect = [self.jupyter_deployments(), ""]
+        with patch.object(sync.time, "monotonic", side_effect=[0, 121]), self.assertRaises(TimeoutError):
+            sync.reload_consumers("jupyter", "jupyter-oidc")
+        self.assertFalse(any("rollout" in c.args for c in self.kube.call_args_list))
+
+    def test_failed_restart_leaves_pending_marker(self):
+        self.kube.return_value = json.dumps({"data": self.secret})
+        with patch.object(sync, "reload_consumers", side_effect=RuntimeError("restart failed")):
+            with self.assertRaises(RuntimeError):
+                self.refresh(["demo"])
+        self.assertIn(sync.PENDING + "=true", self.kube.call_args_list[0].args)
+        self.assertNotIn(sync.PENDING + "-", self.kube.call_args.args)

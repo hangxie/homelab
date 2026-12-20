@@ -16,7 +16,7 @@
 #     Zitadel's setup Job writes into the zitadel namespace)
 #   - vault CLI with VAULT_ADDR and VAULT_TOKEN exported (reads idp/*, writes
 #     oidc/*)
-#   - curl, jq, yq on PATH
+#   - curl, jq, yq, python3 on PATH
 #
 # Waits up to WAIT_SECONDS (default 1800) for Zitadel to come up, so it can run
 # straight after the root app is applied during bootstrap.
@@ -36,6 +36,7 @@ esac
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 TEMPLATE="${SCRIPT_DIR}/zitadel.template.yaml"
+REFRESH_CLIENTS=(python3 "${SCRIPT_DIR}/refresh_zitadel.py")
 
 ZITADEL_URL="${ZITADEL_URL:-https://zitadel.homelab.xiehang.com}"
 NAMESPACE="zitadel"
@@ -298,6 +299,12 @@ ensure_project_roles() {
   done
 }
 
+# Persist the reload obligation before Zitadel issues credentials. ESO may
+# update the Secret even if this run stops before the final refresh pass.
+mark_client_pending() {
+  python3 "${SCRIPT_DIR}/refresh_zitadel.py" --mark-pending "$1"
+}
+
 write_client_secret() {
   local name="$1" client_id="$2" client_secret="$3"
   echo ">>> Writing ${KV_MOUNT}/oidc/${name} to Vault"
@@ -305,6 +312,7 @@ write_client_secret() {
   jq -nc --arg id "${client_id}" --arg s "${client_secret}" \
     '{"client-id": $id, "client-secret": $s}' \
     | vault kv put "${KV_MOUNT}/oidc/${name}" - >/dev/null
+  REFRESH_CLIENTS+=("${name}")
 }
 
 # Confidential web client with the authorization code flow. Roles and the
@@ -329,6 +337,7 @@ ensure_client() {
   current="$(jq -c --arg n "${name}" '.[] | select(.name == $n)' <<<"${apps}")"
   if [[ -z "${current}" ]]; then
     echo ">>> Creating OIDC client ${name}"
+    mark_client_pending "${name}"
     created="$(api POST "/management/v1/projects/${PROJECT_ID}/apps/oidc" \
       "$(jq -c --arg n "${name}" '. + {name: $n, version: "OIDC_VERSION_1_0"}' <<<"${want}")")"
     write_client_secret "${name}" "$(jq -r '.clientId' <<<"${created}")" "$(jq -r '.clientSecret' <<<"${created}")"
@@ -361,6 +370,7 @@ ensure_client() {
   stored_secret="$(vault kv get -field=client-secret "${KV_MOUNT}/oidc/${name}" 2>/dev/null || true)"
   if [[ "${REGENERATE}" == "true" || "${stored}" != "${client_id}" || -z "${stored_secret}" ]]; then
     echo ">>> Generating a new secret for OIDC client ${name}"
+    mark_client_pending "${name}"
     write_client_secret "${name}" "${client_id}" "$(api POST \
       "/management/v1/projects/${PROJECT_ID}/apps/${app_id}/oidc_config/_generate_client_secret" '{}' \
       | jq -r '.clientSecret')"
@@ -375,6 +385,7 @@ ensure_api_client() {
   current="$(jq -c --arg n "${name}" '.[] | select(.name == $n)' <<<"${apps}")"
   if [[ -z "${current}" ]]; then
     echo ">>> Creating API client ${name}"
+    mark_client_pending "${name}"
     created="$(api POST "/management/v1/projects/${PROJECT_ID}/apps/api" \
       "$(jq -nc --arg n "${name}" '{name: $n, authMethodType: "API_AUTH_METHOD_TYPE_BASIC"}')")"
     write_client_secret "${name}" "$(jq -r '.clientId' <<<"${created}")" "$(jq -r '.clientSecret' <<<"${created}")"
@@ -394,14 +405,10 @@ ensure_api_client() {
   stored_secret="$(vault kv get -field=client-secret "${KV_MOUNT}/oidc/${name}" 2>/dev/null || true)"
   if [[ "${REGENERATE}" == "true" || "${stored}" != "${client_id}" || -z "${stored_secret}" ]]; then
     echo ">>> Generating a new secret for API client ${name}"
+    mark_client_pending "${name}"
     write_client_secret "${name}" "${client_id}" "$(api POST \
       "/management/v1/projects/${PROJECT_ID}/apps/${app_id}/api_config/_generate_client_secret" '{}' \
       | jq -r '.clientSecret')"
-    # Authorino reads introspection credentials only when an AuthConfig
-    # reconciles, never on a Secret change; until then every token gets 401.
-    echo ">>> Reload the consumer now, e.g. for authorino:"
-    echo "    kubectl -n authorino annotate externalsecret zitadel-introspection force-sync=\$(date +%s) --overwrite"
-    echo "    kubectl -n authorino annotate authconfig --all homelab/reload=\$(date +%s) --overwrite"
   fi
 }
 
@@ -612,6 +619,8 @@ main() {
   ensure_groups_action
   ensure_project_roles
   ensure_clients
+  yq -c '[.clients[].name] + [(.apiClients // [])[].name]' "${TEMPLATE}" \
+    | "${REFRESH_CLIENTS[@]}"
   ensure_admin_grant
   ensure_users
   ensure_machines
