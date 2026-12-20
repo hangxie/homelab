@@ -81,7 +81,7 @@ variable "storage_classes" {
 variable "kube_api_vip" {
   description = "Cilium L2 LoadBalancer VIP used for the final Kubernetes API kubeconfig endpoint after all control-plane nodes have joined."
   type        = string
-  default     = "192.168.0.218"
+  default     = "172.27.83.218"
 }
 
 variable "nodes" {
