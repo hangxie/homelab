@@ -458,7 +458,7 @@ API bearer tokens (#254):
 - **Roles:** grant `*-user` roles to machine users only. Any role passes the project's login check, and Argo CD gives every logged-in user read-only access.
 - **Network policy:** a protected backend also needs a `CiliumNetworkPolicy` that only admits the Gateway (`fromEntities: [ingress]`) and its known in-cluster callers, else a pod could call it directly and skip the check (`ray-tts/manifests/networkpolicy.yaml`, `ray-vllm/manifests/networkpolicy.yaml`).
 - **Adding an API:** add an `AuthConfig` in `gitops/platform/authorino/`, a `from` entry for its namespace in `03-referencegrant.yaml`, the `ExternalAuth` filter on its route, the network policy, and a `*-user` role in the template.
-- **Rotating Authorino's client secret** (`oidc/authorino`, via `seed-zitadel.sh --regenerate`): Authorino reads it only when an AuthConfig reconciles, not when the Secret changes, so every token gets 401 until you run the two commands the script prints. They force-sync the `zitadel-introspection` ExternalSecret, then touch the AuthConfigs (`kubectl -n authorino annotate authconfig --all homelab/reload=$(date +%s) --overwrite`).
+- **Authorino client rotation** — After verifying the new credentials in `zitadel-introspection`, `seed-zitadel.sh` annotates the AuthConfigs to make Authorino reload them.
 
 DBeaver/CloudBeaver is intentionally not Vault-seeded. It is an internal
 admin-only tool, and the first browser login creates the CloudBeaver admin in
@@ -594,7 +594,7 @@ scripts/seed-zitadel.sh   # needs VAULT_ADDR + VAULT_TOKEN and kubectl access
 - **Access gate:** The `homelab` project enforces `projectRoleCheck`. Accounts without a role can only view their Zitadel profile until an admin grants `viewer` or `admin` in the console.
 - **Console-managed users:** `seed-zitadel.sh` leaves unlisted users alone. Removing a template entry does not delete the user (delete them in the console), and console-made users and grants do not survive a rebuild.
 - **Group claims:** The `groupsClaim` Action (managed by `seed-zitadel.sh`) copies `homelab` project roles (`admin`, `viewer`) into a flat `groups` list claim because most apps cannot parse Zitadel's native role map. Grants on other projects are ignored.
-- **Client secrets:** `seed-zitadel.sh` writes each client's `client-id` and `client-secret` to Vault `oidc/<app>` on creation or when Vault is missing or stale. Zitadel never returns an existing secret; run `scripts/seed-zitadel.sh --regenerate` to mint fresh secrets for all clients, then force-sync ExternalSecrets (normally hourly) and restart the apps.
+- **Client secrets** — `scripts/seed-zitadel.sh` writes each generated client ID and secret to Vault at `oidc/<app>`. Run `scripts/seed-zitadel.sh --regenerate` only when rotating every client. Both bootstrap and manual runs use Python 3 to check existing ExternalSecrets against Vault, force a refresh for new or stale credentials, and verify both fields before requesting consumer restarts. Applications deployed later pick up the current values through External Secrets. Before creating or rotating credentials, the script marks existing ExternalSecrets for reload so a rerun can resume interrupted work even after the Secrets have synced. JupyterHub and its proxy restart only after the proxy token in `Secret/hub` matches Vault. This can briefly interrupt notebook connections. If delivery fails, correct the error and rerun the script without `--regenerate`.
 
 | Mode | Apps | Allowed roles | Notes |
 |---|---|---|---|

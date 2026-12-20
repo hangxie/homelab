@@ -5,7 +5,7 @@
 #
 # Pre-requisites on the operator workstation:
 #   VAULT_ADDR + VAULT_TOKEN exported (reads idp/*, writes oidc/*)
-#   curl, jq, yq installed
+#   curl, jq, yq, python3 installed
 
 - name: Seed Zitadel configuration
   hosts: localhost
@@ -14,14 +14,14 @@
     repo_root: "{{ playbook_dir }}/../.."
 
   tasks:
-    - name: Seed Zitadel providers and users
+    - name: Seed Zitadel and refresh client credentials
       command: "{{ repo_root }}/scripts/seed-zitadel.sh"
       environment:
         KUBECONFIG:  "{{ bootstrap_kubeconfig }}"
         VAULT_ADDR:  "{{ lookup('env', 'VAULT_ADDR') }}"
         VAULT_TOKEN: "{{ lookup('env', 'VAULT_TOKEN') }}"
       register: seed_result
-      changed_when: "'Creating' in seed_result.stdout or 'Renaming' in seed_result.stdout or 'Writing' in seed_result.stdout"
+      changed_when: "'Creating' in seed_result.stdout or 'Renaming' in seed_result.stdout or 'Writing' in seed_result.stdout or 'Refreshing' in seed_result.stdout"
 
     - name: Show seed-zitadel output
       debug:
