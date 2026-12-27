@@ -18,10 +18,15 @@ pipelines:
 # lives in one pod's memory and the Service round-robins each poll, so polls
 # hitting the other pod 400 and the client reconnect-loops (~1/s). Enabling
 # websocket support makes the frontend use websocket-only transport (one TCP
-# stream pinned to one pod) and runs the chart's Redis as WEBSOCKET_MANAGER so
-# events emitted by one replica reach clients connected to the other.
+# stream pinned to one pod) and runs Redis as WEBSOCKET_MANAGER so events
+# emitted by one replica reach clients connected to the other. The Redis is the
+# cluster's redis-replication-master, not the chart's bundled pod: the URL (with
+# password) comes from the openwebui-redis-url ExternalSecret.
 websocket:
   enabled: true
+  existingSecret: openwebui-redis-url
+  redis:
+    enabled: false
 
 # SQLite replaced by Postgres; uploads stored in S3 (openwebui-data OBC).
 # Existing PVC is left intact (Prune=false) and can be removed manually.
@@ -173,8 +178,8 @@ affinity:
       - labelSelector:
           matchLabels:
             app.kubernetes.io/name: open-webui
-            # The websocket Redis pod shares the `name` label; scope to the
-            # app component so Redis doesn't block a node for the replicas.
+            # Scope to the app component so the anti-affinity only applies
+            # between open-webui replicas.
             app.kubernetes.io/component: open-webui
         topologyKey: kubernetes.io/hostname
 
