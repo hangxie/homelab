@@ -126,7 +126,7 @@ extraInitContainers:
     volumeMounts:
       - { name: shared-bin, mountPath: /shared }
   - name: model-pull
-    image: ghcr.io/open-webui/open-webui:0.9.6
+    image: ghcr.io/open-webui/open-webui:0.14.3
     env:
       - { name: HARBOR_REGISTRY,              value: harbor.xiehang.com }
       - { name: HARBOR_PROJECT,               value: llm-models }
