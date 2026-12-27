@@ -102,7 +102,7 @@ spec:
         - { key: gpu, operator: Equal, value: "true", effect: NoSchedule }
       initContainers:
         - name: oras-installer
-          image: ghcr.io/oras-project/oras:v1.2.2
+          image: ghcr.io/oras-project/oras:v1.5.0
           command: [sh, -ceu, "cp /bin/oras /shared/oras"]
           volumeMounts:
             - { name: shared-bin, mountPath: /shared }

@@ -17,9 +17,9 @@ spec:
     # version-stamped path, so the version appears twice and both move
     # together. archive.apache.org, not downloads.apache.org — the latter
     # drops the directory when the next release ships.
-    - repoURL: https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.15.0/
+    - repoURL: https://archive.apache.org/dist/flink/flink-kubernetes-operator-1.16.1/
       chart: flink-kubernetes-operator
-      targetRevision: 1.15.0
+      targetRevision: 1.16.1
       helm:
         valueFiles:
           - $values/gitops/platform/flink-operator/values.yaml

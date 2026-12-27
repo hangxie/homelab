@@ -46,7 +46,7 @@ spec:
       containers:
         - name: litellm
           # Pinned: main-stable moved under us and started refusing to boot without a master key.
-          image: ghcr.io/berriai/litellm:v1.108.0
+          image: ghcr.io/berriai/litellm:v1.115.1
           args: [--config, /app/config.yaml, --port, "4000"]
           ports:
             - { containerPort: 4000 }

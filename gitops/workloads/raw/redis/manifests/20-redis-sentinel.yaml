@@ -37,7 +37,7 @@ spec:
       key: password
   redisExporter:
     enabled: true
-    image: quay.io/opstree/redis-exporter:v1.44.0
+    image: quay.io/opstree/redis-exporter:v1.89.0
     imagePullPolicy: IfNotPresent
   podSecurityContext:
     fsGroup: 1000

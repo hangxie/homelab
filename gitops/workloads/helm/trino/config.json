@@ -1,5 +1,5 @@
 {
   "chart_repo": "https://trinodb.github.io/charts",
   "chart_name": "trino",
-  "chart_version": "1.42.2"
+  "chart_version": "1.45.0"
 }

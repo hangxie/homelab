@@ -184,7 +184,7 @@ alertmanager:
   # ConfigMap on disk keeps the ${SLACK_WEBHOOK_URL} placeholder.
   initContainers:
     - name: render-fallback-config
-      image: busybox:1.37
+      image: busybox:1.38
       command:
         - sh
         - -c
