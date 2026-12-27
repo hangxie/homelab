@@ -52,7 +52,7 @@ spec:
             - { name: data, mountPath: /workspace }
       containers:
         - name: cloudbeaver
-          image: dbeaver/cloudbeaver:24.3.0
+          image: dbeaver/cloudbeaver:26.3.1
           ports:
             - containerPort: 8978
           env:
