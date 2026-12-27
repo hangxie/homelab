@@ -3,7 +3,7 @@
 # docker.io serves the same image.
 image:
   repository: docker.io/apache/superset
-  tag: 5.0.0
+  tag: 6.1.0
 
 postgresql:
   enabled: false
