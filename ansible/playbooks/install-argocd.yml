@@ -7,7 +7,7 @@
   gather_facts: false
   vars:
     # Chart pinning per Decision 7 (Argo self-manages chart + values).
-    argocd_chart_version: "9.5.20"
+    argocd_chart_version: "10.20.14"
 
   tasks:
     - name: Add Argo helm repo
