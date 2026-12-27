@@ -13,7 +13,7 @@ spec:
     # The Helm repository index omits stable 1.31 charts. Render the upstream
     # chart at the matching release tag instead; do not vendor chart copies.
     - repoURL: https://github.com/istio/istio.git
-      targetRevision: 1.31.3
+      targetRevision: 1.32.2
       path: manifests/charts/istio-cni
       helm:
         releaseName: istio-cni

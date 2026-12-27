@@ -12,7 +12,7 @@ spec:
   sources:
     - repoURL: https://nvidia.github.io/k8s-device-plugin
       chart: nvidia-device-plugin
-      targetRevision: 0.19.2
+      targetRevision: 0.20.2
       helm:
         valueFiles:
           - $values/gitops/platform/nvidia-device-plugin/values.yaml

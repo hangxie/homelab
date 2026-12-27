@@ -72,7 +72,7 @@ spec:
         runAsNonRoot: true
       initContainers:
         - name: volume-permissions
-          image: busybox:1.37
+          image: busybox:1.38
           command: ["sh", "-c", "mkdir -p /hadoop/dfs/name && chown -R 1000:1000 /hadoop/dfs/name"]
           securityContext:
             runAsUser: 0
@@ -81,7 +81,7 @@ spec:
             - { name: data, mountPath: /hadoop/dfs/name }
         # Jar comes from Harbor; see scripts/seed-jars.sh.
         - name: jmx-exporter-init
-          image: ghcr.io/oras-project/oras:v1.2.2
+          image: ghcr.io/oras-project/oras:v1.5.0
           command: ["/bin/oras", "pull", "--output", "/jmx/agent", "harbor.xiehang.com/jars/jmx-prometheus-javaagent:1.6.0"]
           volumeMounts:
             - { name: jmx-agent, mountPath: /jmx/agent }
@@ -163,7 +163,7 @@ spec:
         runAsNonRoot: true
       initContainers:
         - name: volume-permissions
-          image: busybox:1.37
+          image: busybox:1.38
           command: ["sh", "-c", "mkdir -p /hadoop/dfs/data && chown -R 1000:1000 /hadoop/dfs/data"]
           securityContext:
             runAsUser: 0

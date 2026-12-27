@@ -34,7 +34,7 @@ spec:
         # scripts/seed-jars.sh. Tagged by hadoop-aws version: 3.3.4 pairs with
         # SDK v1, which is what Spark 3.5.5 is built against.
         - name: fetch-s3-jars
-          image: ghcr.io/oras-project/oras:v1.2.2
+          image: ghcr.io/oras-project/oras:v1.5.0
           command: ["/bin/oras", "pull", "--output", "/mnt/jars", "harbor.xiehang.com/jars/spark-history-s3a:3.3.4"]
           volumeMounts:
             - name: spark-jars

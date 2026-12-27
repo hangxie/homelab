@@ -121,7 +121,7 @@ extraEnvVars:
 # rather than a PVC: the trimmed model is ~91 MB and pulls in seconds.
 extraInitContainers:
   - name: oras-installer
-    image: ghcr.io/oras-project/oras:v1.2.2
+    image: ghcr.io/oras-project/oras:v1.5.0
     command: [sh, -ceu, "cp /bin/oras /shared/oras"]
     volumeMounts:
       - { name: shared-bin, mountPath: /shared }

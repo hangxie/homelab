@@ -1,5 +1,5 @@
 {
   "chart_repo": "https://kubeflow.github.io/spark-operator",
   "chart_name": "spark-operator",
-  "chart_version": "2.5.0"
+  "chart_version": "2.6.1"
 }

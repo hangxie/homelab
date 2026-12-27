@@ -117,7 +117,7 @@ spec:
         - { key: gpu, operator: Equal, value: "true", effect: NoSchedule }
       initContainers:
         - name: oras-installer
-          image: ghcr.io/oras-project/oras:v1.2.2
+          image: ghcr.io/oras-project/oras:v1.5.0
           command: [sh, -ceu, "cp /bin/oras /shared/oras"]
           volumeMounts:
             - { name: shared-bin, mountPath: /shared }
@@ -145,7 +145,7 @@ spec:
             - { name: shared-bin, mountPath: /shared }
             - { name: host-ca,    mountPath: /etc/ssl/certs, readOnly: true }
         - name: voices-pull
-          image: ghcr.io/oras-project/oras:v1.2.2
+          image: ghcr.io/oras-project/oras:v1.5.0
           env:
             - { name: VOICES_REF, value: harbor.xiehang.com/llm-models/tts-voices:latest }
             - name: HARBOR_USERNAME

@@ -12,7 +12,7 @@ spec:
   sources:
     - repoURL: https://strimzi.io/charts/
       chart: strimzi-kafka-operator
-      targetRevision: 1.2.0
+      targetRevision: 1.4.0
       helm:
         valueFiles:
           - $values/gitops/platform/kafka-operator/values.yaml

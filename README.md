@@ -227,7 +227,7 @@ Gateway traffic arrives with the reserved `ingress` identity, not as a pod in `g
 
 ### Istio Ambient
 
-Istio 1.31.3 Ambient (`istio-base`, `istiod`, `istio-cni`, `ztunnel`) is installed with mesh-wide `PERMISSIVE` mTLS. A namespace joins with the label `istio.io/dataplane-mode: ambient` and leaves when it is removed. Qualification evidence is on #299, phased enrollment on #300.
+Istio 1.32.2 Ambient (`istio-base`, `istiod`, `istio-cni`, `ztunnel`) is installed with mesh-wide `PERMISSIVE` mTLS. A namespace joins with the label `istio.io/dataplane-mode: ambient` and leaves when it is removed. Qualification evidence is on #299, phased enrollment on #300.
 
 Always restart a namespace's workloads after adding or removing the label, one workload at a time through its normal rolling update or recovery procedure, and check its connections afterwards. The label redirects running pods immediately, but connections they already hold either keep bypassing the mesh in plaintext or break, and neither tested workload recovered cleanly on its own: Ray's Serve replicas crashed within a second (restart the RayCluster), and open-webui lost its Redis pub/sub subscriptions without failing any health check (restart its Deployment).
 
