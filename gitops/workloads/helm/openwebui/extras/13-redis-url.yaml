@@ -1,0 +1,23 @@
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: openwebui-redis-url
+  namespace: openwebui
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-homelab
+    kind: ClusterSecretStore
+  target:
+    name: openwebui-redis-url
+    creationPolicy: Owner
+    template:
+      data:
+        redis-url: "redis://:{{ .password }}@redis-replication-master.redis.svc:6379/0"
+  data:
+    - secretKey: password
+      remoteRef:
+        key: redis/default
+        property: password

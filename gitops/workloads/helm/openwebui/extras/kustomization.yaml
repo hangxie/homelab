@@ -20,6 +20,7 @@ resources:
   - 10-openai-keys.yaml
   - 11-oidc-credentials.yaml
   - 12-model-pull-secrets.yaml
+  - 13-redis-url.yaml
 
 # ray-model-pull ConfigMap with model-pull.sh, mounted by the embedding-model
 # init container in values.yaml.
