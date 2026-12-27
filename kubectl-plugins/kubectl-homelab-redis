@@ -35,7 +35,7 @@ fi
 if [[ -z "$REDIS_IMAGE" ]]; then
     REDIS_IMAGE=$(kubectl get pods -n "$REDIS_NAMESPACE" -l app=redis-replication \
         -o jsonpath='{.items[0].spec.containers[?(@.name=="redis-replication")].image}' 2>/dev/null)
-    [[ -z "$REDIS_IMAGE" ]] && REDIS_IMAGE="quay.io/opstree/redis:v7.0.15"
+    [[ -z "$REDIS_IMAGE" ]] && REDIS_IMAGE="quay.io/opstree/redis:v8.10.1"
 fi
 
 # TERM=dumb skips redis-cli's cursor-position probe, which nothing answers over attach.
