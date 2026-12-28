@@ -51,7 +51,7 @@ Bootstrap, reset, Vault seeding, and secret rotation: see `README.md` — the co
 2. **Validate locally** — apply changes directly with `kubectl` until the app is running correctly.
 3. **Reflect the change in code** — edit the GitOps manifests/values to match the working local state.
 4. **Branch → commit → PR** — short commit message and PR layout per Rules.
-5. **Re-enable Argo CD sync** on both apps after merge. Note this in the **PR description only**, not the commit message.
+5. **Re-enable Argo CD sync** on both apps after merge, once a hard refresh shows the merge commit — earlier, Argo auto-syncs the pre-merge commit and reverts the change. Note this in the **PR description only**, not the commit message.
 
 ## Gotchas
 
