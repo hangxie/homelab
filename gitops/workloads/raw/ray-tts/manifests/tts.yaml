@@ -161,7 +161,7 @@ spec:
               echo "${HARBOR_PASSWORD}" | oras pull -u "${HARBOR_USERNAME}" --password-stdin "${VOICES_REF}" --output /mnt/voices/references
           volumeMounts: [{ name: voices, mountPath: /mnt/voices }]
         - name: encode-voices
-          image: &encoderImage hangxie/ray-voice:v0.20.0
+          image: &encoderImage hangxie/ray-voice:v0.21.0
           securityContext: { runAsUser: 0, runAsGroup: 0 }
           env:
             - { name: HF_HUB_OFFLINE, value: "1" }
