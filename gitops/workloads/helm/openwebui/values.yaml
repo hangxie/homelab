@@ -1,5 +1,12 @@
 replicaCount: 2
 
+resources:
+  requests:
+    cpu: 100m
+    memory: 768Mi
+  limits:
+    memory: 2Gi
+
 # v14 switched resources to the `open-webui.fullname` template
 # (`<release>-open-webui`). Pin the v6 names so the existing PVC is adopted
 # and the HTTPRoute / bootstrap Job continue to address `open-webui`.
