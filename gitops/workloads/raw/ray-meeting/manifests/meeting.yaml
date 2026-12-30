@@ -75,8 +75,8 @@ spec:
                 - name: MEETING_STT_TOKEN
                   valueFrom: { secretKeyRef: { name: meeting-api-key, key: token } }
               resources:
-                requests: { cpu: "2", memory: "4Gi" }
-                limits:   { cpu: "2", memory: "8Gi" }
+                requests: { cpu: 500m, memory: "4Gi" }
+                limits:   { cpu: "2",  memory: "6Gi" }
               ports:
                 - { name: gcs,       containerPort: 6379 }
                 - { name: dashboard, containerPort: 8265 }
