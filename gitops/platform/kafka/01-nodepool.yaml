@@ -33,9 +33,9 @@ spec:
   resources:
     requests:
       cpu: 200m
-      memory: 1Gi
+      memory: 1536Mi
     limits:
-      memory: 2Gi
+      memory: 2560Mi
   jvmOptions:
     -Xms: 512m
     -Xmx: 1g
