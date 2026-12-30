@@ -17,6 +17,8 @@ coordinator:
     requests:
       cpu: 500m
       memory: 2Gi
+    limits:
+      memory: 3Gi
   additionalJVMConfig:
     - "-javaagent:/jmx/agent/jmx_prometheus_javaagent.jar=9087:/jmx/config.yaml"
   additionalExposedPorts:
@@ -47,7 +49,9 @@ worker:
     maxHeapSize: "3G"
   resources:
     requests:
-      cpu: 1
+      cpu: 500m
+      memory: 2Gi
+    limits:
       memory: 4Gi
   additionalJVMConfig:
     - "-javaagent:/jmx/agent/jmx_prometheus_javaagent.jar=9087:/jmx/config.yaml"
