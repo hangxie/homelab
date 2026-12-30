@@ -12,6 +12,16 @@ spec:
   secretName: mysql-root
   tlsUseSelfSigned: true
   instances: 3
+  # spec.mycnf is also not reconciled into cm/mysql-cluster-initconf on an
+  # existing cluster without an image/version change; update 99-extra.cnf in
+  # that ConfigMap before rolling pods.
+  mycnf: |
+    [mysqld]
+    # Group Replication's XCom message cache defaults to 1 GiB per instance.
+    # 128 MiB is the minimum and fits this low-write homelab cluster. The
+    # loose_ prefix is required because mysqld --validate-config runs before
+    # the Group Replication plugin loads.
+    loose_group_replication_message_cache_size = 134217728
   # podSpec is merged into the server StatefulSet pod template at buildup only:
   # the operator never re-reads it, so edits here need the StatefulSet patched by
   # hand (or deleted) to take effect on an existing cluster.
@@ -28,6 +38,18 @@ spec:
               matchLabels:
                 component: mysqld
                 mysql.oracle.com/cluster: mysql-cluster
+    containers:
+      - name: mysql
+        env:
+          # Avoid per-core glibc malloc arena bloat on 16-vCPU workers.
+          - name: MALLOC_ARENA_MAX
+            value: "2"
+        resources:
+          requests:
+            cpu: 100m
+            memory: 1536Mi
+          limits:
+            memory: 3Gi
   router:
     # Two routers so a router that bootstrapped against a half-started cluster
     # is not the whole data path. The Service drops it once it fails liveness.
