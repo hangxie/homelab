@@ -53,17 +53,41 @@ configs:
 
 controller:
   replicas: 3
+  resources:
+    requests:
+      cpu: 150m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
 
 repoServer:
   replicas: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
 
 server:
   replicas: 2
   ingress:
     enabled: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
 
 applicationSet:
   replicas: 2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
 
 # ApplicationSet generators must support the multi-source Helm pattern used
 # throughout this repo; nothing to enable beyond chart defaults.
