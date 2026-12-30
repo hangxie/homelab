@@ -74,6 +74,12 @@ mimir:
 
 ingester:
   replicas: 2
+  resources:
+    requests:
+      cpu: 150m
+      memory: 2Gi
+    limits:
+      memory: 3Gi
   zoneAwareReplication:
     enabled: false
   extraEnvFrom:
@@ -92,6 +98,12 @@ ingester:
 
 store_gateway:
   replicas: 2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
   zoneAwareReplication:
     enabled: false
   extraEnvFrom:
@@ -110,6 +122,12 @@ store_gateway:
 
 compactor:
   replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
   extraEnvFrom:
     - secretRef:
         name: mimir-blocks
@@ -119,6 +137,12 @@ compactor:
 
 distributor:
   replicas: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
   affinity:
     podAntiAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
@@ -249,6 +273,12 @@ alertmanager:
 ruler:
   enabled: true
   replicas: 2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 384Mi
+    limits:
+      memory: 768Mi
   # The ruler evaluates queries through its own embedded querier, so it needs
   # the blocks bucket credentials the same way the querier does.
   extraEnvFrom:
