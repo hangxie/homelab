@@ -40,6 +40,12 @@ loki:
 # every stream. At 2 replicas a single pod going down breaks quorum.
 singleBinary:
   replicas: 3
+  resources:
+    requests:
+      cpu: 100m
+      memory: 640Mi
+    limits:
+      memory: 1536Mi
   persistence:
     storageClass: rook-ceph-block
     size: 10Gi
@@ -55,10 +61,12 @@ read: { replicas: 0 }
 backend: { replicas: 0 }
 
 chunksCache:
+  allocatedCPU: 50m
   allocatedMemory: 1024
 
 resultsCache:
-  allocatedMemory: 256
+  allocatedCPU: 50m
+  allocatedMemory: 128
 
 gateway:
   enabled: true
