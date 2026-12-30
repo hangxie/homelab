@@ -102,12 +102,17 @@ spec:
               fi
               exec /opt/hadoop/bin/hdfs namenode
           env:
+            - name: HADOOP_HEAPSIZE_MAX
+              value: "768m"
             - name: HADOOP_NAMENODE_OPTS
               value: "-javaagent:/jmx/agent/jmx_prometheus_javaagent.jar=9087:/jmx/config.yaml"
           ports:
             - { name: rpc, containerPort: 8020 }
             - { name: ui,  containerPort: 9870 }
             - { name: jmx, containerPort: 9087 }
+          resources:
+            requests: { cpu: 50m, memory: 640Mi }
+            limits:   { memory: 1536Mi }
           volumeMounts:
             - { name: data,       mountPath: /hadoop/dfs/name }
             - { name: config,     mountPath: /opt/hadoop/etc/hadoop }
@@ -174,8 +179,14 @@ spec:
         - name: datanode
           image: apache/hadoop:3.4.0
           command: ["/opt/hadoop/bin/hdfs", "datanode"]
+          env:
+            - name: HADOOP_HEAPSIZE_MAX
+              value: "512m"
           ports:
             - { name: data, containerPort: 9866 }
+          resources:
+            requests: { cpu: 50m, memory: 512Mi }
+            limits:   { memory: 1Gi }
           volumeMounts:
             - { name: data,   mountPath: /hadoop/dfs/data }
             - { name: config, mountPath: /opt/hadoop/etc/hadoop }
