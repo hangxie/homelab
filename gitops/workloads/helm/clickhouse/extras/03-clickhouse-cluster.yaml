@@ -16,14 +16,15 @@ spec:
       tag: "25.7"
     imagePullPolicy: IfNotPresent
     resources:
-      # ClickHouse sizes itself off the limit, not the request, so a 2Gi
-      # request let it grow to ~7Gi on a node that guaranteed it 2Gi.
+      # ClickHouse sizes itself off the limit, not the request. A 5Gi limit
+      # caps the server at 4Gi (0.8 ratio) while 2.5Gi request covers idle
+      # plus typical headroom (7d peak 1.74 GiB).
       requests:
-        cpu: "1"
-        memory: 4Gi
+        cpu: 500m
+        memory: 2560Mi
       limits:
         cpu: "4"
-        memory: 8Gi
+        memory: 5Gi
   podTemplate:
     # Each replica is its own StatefulSet with replicas: 1, so nothing spreads
     # them by default and both landed on worker-0 — where replicas: 2 buys
@@ -68,14 +69,15 @@ spec:
       asynchronous_metric_log:
         flush_interval_milliseconds: 60000
         ttl: event_time + INTERVAL 1 DAY
-      # 0.9 of 8Gi leaves too little for what the memory tracker can't see,
-      # so the kernel OOM-kills before ClickHouse ever refuses a query.
+      # 0.9 of the container limit leaves too little for what the memory
+      # tracker can't see, so the kernel OOM-kills before ClickHouse ever
+      # refuses a query.
       max_server_memory_usage_to_ram_ratio: 0.8
     # Otherwise the default profile is unbounded and one query can take the
     # pod down. Also what creates users.d/ — the operator omits it until set.
     extraUsersConfig:
       profiles:
         default:
-          max_memory_usage: 4294967296
-          max_bytes_before_external_group_by: 2147483648
-          max_bytes_before_external_sort: 2147483648
+          max_memory_usage: 3221225472
+          max_bytes_before_external_group_by: 1610612736
+          max_bytes_before_external_sort: 1610612736
