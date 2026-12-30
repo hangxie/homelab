@@ -33,6 +33,12 @@ bootstrapScript: |
 supersetNode:
   replicas:
     replicaCount: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 384Mi
+    limits:
+      memory: 1Gi
   connections:
     db_host: postgres-cluster-pooler-rw.postgres-cluster.svc
     db_port: "5432"
@@ -52,9 +58,27 @@ supersetNode:
 supersetWorker:
   replicas:
     replicaCount: 2
+  # Celery defaults to one worker process per host vCPU (16 on these nodes),
+  # consuming ~2 GiB idle per pod. Cap concurrency to 2 per replica.
+  command:
+    - "/bin/sh"
+    - "-c"
+    - ". {{ .Values.configMountPath }}/superset_bootstrap.sh; exec celery --app=superset.tasks.celery_app:app worker --concurrency=2"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 768Mi
+    limits:
+      memory: 2Gi
 
 supersetCeleryBeat:
   enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
 
 supersetWebsockets:
   enabled: true
