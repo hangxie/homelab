@@ -4,9 +4,10 @@ alloy:
 
   resources:
     requests:
-      memory: 512Mi
+      cpu: 50m
+      memory: 1Gi
     limits:
-      memory: 1536Mi
+      memory: 2Gi
 
   # otelcol.receiver.otlp listens on these in every pod; without a Service port
   # apps can't reach it as alloy.alloy:4317 / :4318.
