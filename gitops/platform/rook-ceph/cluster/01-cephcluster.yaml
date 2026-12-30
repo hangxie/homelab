@@ -41,15 +41,27 @@ spec:
       # which would reintroduce the very stalls this is meant to remove.
       bdev_async_discard_threads: "1"
   # Without a cgroup limit, Ceph derives osd_memory_target from nearly all
-  # node memory. A 5 GiB limit yields the intended 4 GiB BlueStore target and
-  # leaves headroom for allocator overhead while requests reserve that memory.
+  # node memory. A 3 GiB limit yields a ~2.4 GiB BlueStore target for these
+  # 320 GiB homelab OSDs (7d peak 1.53 GiB) while keeping requests realistic.
   resources:
     osd:
       requests:
         cpu: 500m
-        memory: 5Gi
+        memory: 3Gi
       limits:
-        memory: 5Gi
+        memory: 3Gi
+    mon:
+      requests:
+        cpu: 50m
+        memory: 512Mi
+      limits:
+        memory: 1Gi
+    mgr:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
   dataDirHostPath: /var/lib/rook
   mon:
     count: 3
