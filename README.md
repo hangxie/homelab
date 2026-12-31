@@ -440,8 +440,8 @@ Voice chat (`https://vchat.homelab.xiehang.com/`, `serve_chat` in `ray-vchat`) a
 
 - **Login:** the page, `/api`, and the TTS and STT consoles at `/tts/` and `/stt/` need a Zitadel login (through OAuth2 Proxy) with the `homelab` project's `admin` or `viewer` role, as for TTS. The consoles reach TTS and STT as `ray-vchat`, so that login is enough to use both APIs from the browser. Sign out at `/oauth2/sign_out`.
 - **Public:** `/health` needs no auth.
-- **Backends:** STT and TTS through the Gateway as the `ray-vchat` machine user (PAT in Vault `api-keys/ray-vchat`), the LLM on the AI host's llama.cpp. It needs `ray-tts` and `ray-stt` enabled. TTS streams 24 kHz PCM; the page plays it as PCM or as Opus the replica encodes, in the turn's NDJSON events. OAuth2 Proxy waits up to 120 s for an answer, for a long whole clip from the TTS console.
-- **First deploy:** run `scripts/seed-vault.sh` (creates `ray/vchat-oidc`), then `scripts/seed-zitadel.sh` (registers the `ray-vchat` client and machine user, writes `oidc/ray-vchat` and `api-keys/ray-vchat`).
+- **Backends:** STT and TTS through the Gateway as the `ray-vchat` machine user (PAT in Vault `api-keys/ray-vchat`), the LLM on the AI host's llama.cpp, which needs its own plain bearer key (`Authorization: Bearer <key>`; Vault `api-keys/ray-vchat-llm`, written by hand since the host is out of Zitadel). It needs `ray-tts` and `ray-stt` enabled. TTS streams 24 kHz PCM; the page plays it as PCM or as Opus the replica encodes, in the turn's NDJSON events. OAuth2 Proxy waits up to 120 s for an answer, for a long whole clip from the TTS console.
+- **First deploy:** run `scripts/seed-vault.sh` (creates `ray/vchat-oidc` and `api-keys/ray-vchat-llm` once its token is in Vault), then `scripts/seed-zitadel.sh` (registers the `ray-vchat` client and machine user, writes `oidc/ray-vchat` and `api-keys/ray-vchat`).
 
 Meeting notes (`https://meeting.homelab.xiehang.com/`, `serve_meeting` in `ray-meeting`) access:
 
