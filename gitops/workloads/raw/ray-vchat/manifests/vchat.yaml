@@ -34,6 +34,25 @@ spec:
         key: api-keys/ray-vchat
         property: token
 ---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: vchat-llm-key
+  namespace: ray-vchat
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-homelab
+    kind: ClusterSecretStore
+  target:
+    name: vchat-llm-key
+    creationPolicy: Owner
+  data:
+    - secretKey: token
+      remoteRef:
+        key: api-keys/ray-vchat-llm
+        property: token
+---
 apiVersion: ray.io/v1
 kind: RayService
 metadata:
@@ -71,6 +90,8 @@ spec:
                   valueFrom: { secretKeyRef: { name: vchat-api-key, key: token } }
                 - name: CHAT_TTS_TOKEN
                   valueFrom: { secretKeyRef: { name: vchat-api-key, key: token } }
+                - name: CHAT_LLM_TOKEN
+                  valueFrom: { secretKeyRef: { name: vchat-llm-key, key: token } }
               resources:
                 requests: { cpu: 500m, memory: "4Gi" }
                 limits:   { cpu: "2",  memory: "6Gi" }
