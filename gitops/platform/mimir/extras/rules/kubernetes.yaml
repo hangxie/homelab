@@ -110,15 +110,18 @@ groups:
           summary: "DaemonSet pods are unavailable"
           description: "DaemonSet {{ $labels.namespace }}/{{ $labels.daemonset }} has {{ printf \"%.0f\" $value }} unavailable pods."
 
+      # Keyed on the Job's Failed condition, not kube_job_status_failed: that
+      # counter stays above zero after a failed pod is retried and the Job
+      # completes, so a transient first-attempt failure would alert forever.
       - alert: KubeJobFailed
         expr: |
-          max by (namespace, job_name) (kube_job_status_failed) > 0
+          max by (namespace, job_name) (kube_job_failed{condition="true"}) > 0
         for: 15m
         labels:
           severity: warning
         annotations:
           summary: "Job failed to complete"
-          description: "Job {{ $labels.namespace }}/{{ $labels.job_name }} has {{ printf \"%.0f\" $value }} failed pods."
+          description: "Job {{ $labels.namespace }}/{{ $labels.job_name }} gave up after hitting its backoff limit or deadline."
 
   - name: kubernetes-storage
     interval: 1m
