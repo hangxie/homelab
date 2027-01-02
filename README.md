@@ -75,17 +75,17 @@ flowchart TD
     subgraph workloads["700s — workloads"]
         wl-helm["workloads-helm (710; ApplicationSet)"]
         wl-raw["workloads-raw (710; ApplicationSet)"]
+        wl-speech["workloads-speech (710; ApplicationSet)"]
     end
 
     secrets --> storage --> cluster-svcs --> observability --> operators --> platform-svcs --> workloads
 
     wl-helm --> helm-apps["gitops/workloads/helm/*<br>(config.json + values.yaml + extras/)"]
     wl-raw --> raw-apps["gitops/workloads/raw/*<br>(manifests/)"]
+    wl-speech --> speech-apps["gitops/workloads/speech/*<br>(manifests/)"]
 ```
 
-ApplicationSet-generated workloads sync concurrently within wave 710. Enabled
-workloads come from explicit `elements` lists in `workloads-helm.yaml` and
-`workloads-raw.yaml`; commenting out a line disables and prunes that workload.
+ApplicationSet-generated workloads sync concurrently within wave 710. Enabled workloads come from explicit `elements` lists in `workloads-helm.yaml`, `workloads-raw.yaml` and `workloads-speech.yaml`; commenting out a line disables and prunes that workload.
 
 ### Persistent stores
 
@@ -424,7 +424,7 @@ TTS (`https://tts.homelab.xiehang.com/v1`, Qwen3-TTS on vLLM-Omni in `ray-tts`) 
 - **Public:** `/health`, `/version` and FastAPI's doc routes (`/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`) need no auth.
 - **Console:** `/` redirects to voice chat's `/tts/`, a page with every parameter of `/v1/audio/speech` and the engine's vLLM version and model; voice chat relays it with its own token.
 - **Login:** everything else needs a Zitadel login (through OAuth2 Proxy) with the homelab project's `admin` or `viewer` role; a session lasts 12h. Sign out at `https://tts.homelab.xiehang.com/oauth2/sign_out`, which ends the TTS and the Zitadel session.
-- **Voices** — On each pod start, TTS pulls the WAV and transcript pairs from `harbor.xiehang.com/llm-models/tts-voices:latest`. The CPU encoder builds missing or outdated profiles under `.speech-profiles/` on the model PVC before the GPU engine starts. It reuses verified profiles when the encoder script, image reference, schema, reference files, model path and weight timestamps match. After a successful build or cache check, it removes obsolete generated profiles. After publishing a new voice set, run `kubectl -n ray-tts rollout restart deployment/ray-tts`. See [tts.yaml](gitops/workloads/raw/ray-tts/manifests/tts.yaml) for the publishing steps.
+- **Voices** — On each pod start, TTS pulls the WAV and transcript pairs from `harbor.xiehang.com/llm-models/tts-voices:latest`. The CPU encoder builds missing or outdated profiles under `.speech-profiles/` on the model PVC before the GPU engine starts. It reuses verified profiles when the encoder script, image reference, schema, reference files, model path and weight timestamps match. After a successful build or cache check, it removes obsolete generated profiles. After publishing a new voice set, run `kubectl -n ray-tts rollout restart deployment/ray-tts`. See [tts.yaml](gitops/workloads/speech/ray-tts/manifests/tts.yaml) for the publishing steps.
 - **First deploy:** run `scripts/seed-vault.sh` (creates `ray/tts-oidc`), then `scripts/seed-zitadel.sh` (registers the `ray-tts` client and writes `oidc/ray-tts`).
 
 STT (`https://stt.homelab.xiehang.com/v1`, Whisper large-v3-turbo on vLLM-Omni in `ray-stt`) access:
@@ -440,8 +440,17 @@ Voice chat (`https://vchat.homelab.xiehang.com/`, `serve_chat` in `ray-vchat`) a
 
 - **Login:** the page, `/api`, and the TTS and STT consoles at `/tts/` and `/stt/` need a Zitadel login (through OAuth2 Proxy) with the `homelab` project's `admin` or `viewer` role, as for TTS. The consoles reach TTS and STT as `ray-vchat`, so that login is enough to use both APIs from the browser. Sign out at `/oauth2/sign_out`.
 - **Public:** `/health` needs no auth.
-- **Backends:** STT and TTS through the Gateway as the `ray-vchat` machine user (PAT in Vault `api-keys/ray-vchat`), the LLM on the AI host's llama.cpp, which needs its own plain bearer key (`Authorization: Bearer <key>`; Vault `api-keys/ray-vchat-llm`, written by hand since the host is out of Zitadel). It needs `ray-tts` and `ray-stt` enabled. TTS streams 24 kHz PCM; the page plays it as PCM or as Opus the replica encodes, in the turn's NDJSON events. OAuth2 Proxy waits up to 120 s for an answer, for a long whole clip from the TTS console.
+- **Backends:** STT and TTS through the Gateway as the `ray-vchat` machine user (PAT in Vault `api-keys/ray-vchat`), the LLM on the AI host's llama.cpp, which needs its own plain bearer key (`Authorization: Bearer <key>`; Vault `api-keys/ray-vchat-llm`, written by hand since the host is out of Zitadel). It needs `ray-tts` and `ray-stt` enabled (`workloads-speech.yaml`). TTS streams 24 kHz PCM; the page plays it as PCM or as Opus the replica encodes, in the turn's NDJSON events. OAuth2 Proxy waits up to 120 s for an answer, for a long whole clip from the TTS console.
 - **First deploy:** run `scripts/seed-vault.sh` (creates `ray/vchat-oidc` and `api-keys/ray-vchat-llm` once its token is in Vault), then `scripts/seed-zitadel.sh` (registers the `ray-vchat` client and machine user, writes `oidc/ray-vchat` and `api-keys/ray-vchat`).
+
+HomeChat (`https://hchat.homelab.xiehang.com/`, [home-chat](https://github.com/hangxie/home-chat) in namespace `chat`, app `wl-hchat`) access:
+
+- **What runs:** two replicas of the Go server, which also serves the web page. The page streams audio over the `/api/ws` WebSocket; the conversation lives in the client, so a reconnect to the other replica carries on. It is meant to replace voice chat.
+- **Login:** HomeChat's own Zitadel login (OIDC client `hchat`), gated by the `homelab` project's role check, so any `admin` or `viewer` gets in. Its session cookie lasts 7 days (fixed in HomeChat), not 12h. Sign out at `/auth/logout`, which also ends the Zitadel session.
+- **Public:** `/health` and `/api/config`. The Gateway hides `/metrics`; Alloy scrapes each pod (job `hchat`, dashboard "HomeChat" in the Workloads folder).
+- **Backends:** STT and TTS through the Gateway as the `hchat` machine user (PAT in Vault `api-keys/hchat`), the LLM on the AI host's llama.cpp with its own key (Vault `api-keys/hchat-llm`, minted on the host and written by hand). It is in the speech group with `ray-stt`, `ray-tts` and `ray-meeting` (`workloads-speech.yaml`).
+- **Mobile:** not set up. HomeChat's mobile login needs a Zitadel native (PKCE) client and the API audience (`VCHAT_OIDC_MOBILE_CLIENT_ID`, `VCHAT_OIDC_AUDIENCE`), which `seed-zitadel.sh` cannot create yet.
+- **First deploy:** `vault kv put homelab/api-keys/hchat-llm token=<key>`, then `scripts/seed-vault.sh` (creates `hchat/session`) and `scripts/seed-zitadel.sh` (registers the `hchat` client and machine user, writes `oidc/hchat` and `api-keys/hchat`).
 
 Meeting notes (`https://meeting.homelab.xiehang.com/`, `serve_meeting` in `ray-meeting`) access:
 
@@ -600,7 +609,7 @@ scripts/seed-zitadel.sh   # needs VAULT_ADDR + VAULT_TOKEN and kubectl access
 | Mode | Apps | Allowed roles | Notes |
 |---|---|---|---|
 | Native OIDC (local break-glass) | Grafana, Open WebUI, Argo CD, Trino | `admin`, `viewer` | Trino web UI is SSO-only; CLI/JDBC keeps password auth |
-| Native OIDC (Zitadel-only) | kafka-ui, JupyterHub, Superset, Airflow | `admin`, `viewer` | No concurrent local login; see [Break-glass access](#break-glass-access) |
+| Native OIDC (Zitadel-only) | kafka-ui, JupyterHub, Superset, Airflow, HomeChat | `admin`, `viewer` | No concurrent local login; see [Break-glass access](#break-glass-access) |
 | Shared OAuth2 Proxy | Hubble UI, Alloy, HDFS, Spark history, Ray dashboards, ClickHouse, CloudBeaver, Headlamp | `admin` | ClickHouse keeps its password; Headlamp keeps SA tokens (control-plane auth stays separate); CloudBeaver uses header SSO |
 | Dedicated OAuth2 Proxy | Ceph dashboard, Ray voice apps (`ray-tts`, `ray-stt`, `ray-vchat`, `ray-meeting`) | Ceph: `admin`; Ray voice: `admin`, `viewer` | Ceph passes a JWT header; Ray voice apps allow `viewer` |
 

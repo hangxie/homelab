@@ -907,6 +907,43 @@ alloy:
         forward_to = [prometheus.remote_write.mimir.receiver]
       }
 
+      // ── HomeChat ──────────────────────────────────────────────────────────────
+      // Scraped from each pod: counters are per replica, and the Gateway hides
+      // /metrics.
+
+      discovery.kubernetes "hchat" {
+        role = "pod"
+        namespaces {
+          names = ["chat"]
+        }
+        selectors {
+          role  = "pod"
+          label = "app.kubernetes.io/name=hchat"
+        }
+      }
+
+      discovery.relabel "hchat" {
+        targets = discovery.kubernetes.hchat.targets
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_port_name"]
+          regex         = "http"
+          action        = "keep"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+      }
+
+      prometheus.scrape "hchat" {
+        clustering {
+          enabled = true
+        }
+        targets    = discovery.relabel.hchat.output
+        job_name   = "hchat"
+        forward_to = [prometheus.remote_write.mimir.receiver]
+      }
+
       // ── Airflow ───────────────────────────────────────────────────────────────
 
       // The Helm release is named by the workloads-helm ApplicationSet, which

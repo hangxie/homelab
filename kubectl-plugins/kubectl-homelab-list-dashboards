@@ -106,6 +106,9 @@ while IFS=$'\t' read -r ns name hostname; do
         argocd/argocd)
             print_secret_row "$url" argocd argocd-initial-admin-secret password admin
             ;;
+        chat/hchat)
+            print_row "$url" "-" "(Zitadel SSO; sign out: /auth/logout)"
+            ;;
         clickhouse/clickhouse)
             print_secret_user_pass_row "$url" clickhouse clickhouse-credentials username password default
             ;;

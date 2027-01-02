@@ -128,7 +128,7 @@ extraEnvVars:
     value: "true"
 
 # Embedding model: Harbor cache first, HuggingFace (with the token) only to
-# seed Harbor, the same script as raw/ray-vllm and raw/ray-tts
+# seed Harbor, the same script as raw/ray-vllm and speech/ray-tts
 # (components/ray-model-pull, rendered by extras/kustomization.yaml). emptyDir
 # rather than a PVC: the trimmed model is ~91 MB and pulls in seconds.
 extraInitContainers:

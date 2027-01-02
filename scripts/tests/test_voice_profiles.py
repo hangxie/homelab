@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
-ENCODER = Path(__file__).resolve().parents[2] / "gitops/workloads/raw/ray-tts/manifests/encode-voices.sh"
+ENCODER = Path(__file__).resolve().parents[2] / "gitops/workloads/speech/ray-tts/manifests/encode-voices.sh"
 
 
 class VoiceProfilesTest(unittest.TestCase):

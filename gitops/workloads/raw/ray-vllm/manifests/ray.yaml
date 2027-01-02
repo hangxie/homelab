@@ -2,12 +2,12 @@
 # Ray Serve's LLM API. Single application serving one model from the MODELS
 # env var, sharded across both GPUs of the one GPU node. Worker pod init
 # container reads the live RayService CR and pulls the model into the CephFS PVC
-# (components/ray-model-pull, shared with raw/ray-tts).
+# (components/ray-model-pull, shared with speech/ray-tts).
 #
 # Operator workflow:
 #   - Enable/disable: the `ray-vllm` line in workloads-raw.yaml. It takes both of
-#     the GPU node's cards, so disable ray-tts and ray-stt first. Both PVCs
-#     survive a disable, so re-enabling starts warm.
+#     the GPU node's cards, so disable ray-tts and ray-stt (workloads-speech.yaml)
+#     first. Both PVCs survive a disable, so re-enabling starts warm.
 #   - Switch model:   edit MODELS env var and the matching model_list in
 #                     litellm.yaml, commit, push; then optionally
 #                     `kubectl homelab model vllm delete <old id>`.

@@ -1,27 +1,40 @@
-# ray-stt namespace contents — Whisper speech-to-text behind OpenAI's
-# /v1/audio/transcriptions, as its own Deployment and Argo CD app, so it runs,
-# restarts and fails independently of ray-tts and ray-vllm. One GPU worker:
-# vLLM-Omni serves the transcription API and that engine is the whole service —
-# no Ray, no Serve app, no CPU frontend. Meeting notes does its own VAD and speaker labels,
-# so nothing here segments audio or identifies speakers. The model comes from
-# this namespace's llm-models PVC (components/ray-model-pull).
+# ray-tts namespace contents — Qwen3-TTS speech generation as its own Deployment
+# and Argo CD app, so it upgrades, restarts and fails independently of ray-stt and
+# ray-vllm. One GPU worker: vLLM-Omni serves OpenAI's speech API on
+# /v1/audio/speech and /v1/audio/voices, and that engine is the whole service —
+# no Ray, no Serve app, no CPU frontend. The model comes from this namespace's
+# llm-models PVC (components/ray-model-pull).
+#
+# The init containers fetch the voice references from Harbor and prepare
+# profiles on the model PVC. The speech engine mounts that PVC read-only.
 #
 # Operator workflow:
-#   - Enable/disable: the `ray-stt` line in workloads-raw.yaml. The GPU node's
+#   - Enable/disable: the `ray-tts` line in workloads-speech.yaml. The GPU node's
 #     two cards are shared by ray-vllm (both), ray-tts (one) and ray-stt (one);
 #     enabled apps must not ask for more than two. The model PVC survives a disable.
+#   - Change voices: a push replaces the whole artifact, so start from what is
+#     there. <name>.txt is the exact transcript of <name>.wav.
+#       vault kv get -field=password homelab/harbor/llm-models | oras login \
+#         harbor.xiehang.com --password-stdin \
+#         -u "$(vault kv get -field=username homelab/harbor/llm-models)"
+#       oras manifest fetch harbor.xiehang.com/llm-models/tts-voices:latest | jq -r \
+#         '.layers[].annotations["org.opencontainers.image.title"]'  # list voices
+#       oras pull harbor.xiehang.com/llm-models/tts-voices:latest -o tts-voices
+#       # add/replace pairs in tts-voices/, then push every pair from there
+#       cd tts-voices && oras push harbor.xiehang.com/llm-models/tts-voices:latest *.wav *.txt
+#       kubectl -n ray-tts rollout restart deploy/ray-tts
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: ray-stt
-  namespace: ray-stt
+  name: ray-tts
+  namespace: ray-tts
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: harbor-credentials
-  namespace: ray-stt
+  namespace: ray-tts
 spec:
   refreshInterval: 1h
   secretStoreRef:
@@ -44,7 +57,7 @@ apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: hf-token
-  namespace: ray-stt
+  namespace: ray-tts
 spec:
   refreshInterval: 1h
   secretStoreRef:
@@ -59,13 +72,13 @@ spec:
         key: huggingface/api-token
         property: token
 ---
-# Whisper large-v3-turbo is ~1.6 GiB. Kept when the app is disabled
-# (Delete=false), so re-enabling skips the pull.
+# The model is ~4.3 GiB, and the prebuilt voice profiles go beside it. Kept when
+# the app is disabled (Delete=false), so re-enabling skips the pull.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: llm-models
-  namespace: ray-stt
+  namespace: ray-tts
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
@@ -73,29 +86,31 @@ spec:
   storageClassName: rook-cephfs
   resources:
     requests:
-      storage: 5Gi
+      storage: 10Gi
 ---
-# One replica: a single card, and the engine transcribes one request at a time.
+# One replica: a single card, and the engine batches one request at a time.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: ray-stt
-  namespace: ray-stt
+  name: ray-tts
+  namespace: ray-tts
   labels:
-    app.kubernetes.io/name: ray-stt
+    app.kubernetes.io/name: ray-tts
 spec:
   replicas: 1
+  # Allow cold model pulls and CPU encoding before the 15-minute GPU startup probe.
+  progressDeadlineSeconds: 3600
   strategy:
     type: Recreate
   selector:
     matchLabels:
-      app.kubernetes.io/name: ray-stt
+      app.kubernetes.io/name: ray-tts
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: ray-stt
+        app.kubernetes.io/name: ray-tts
     spec:
-      serviceAccountName: ray-stt
+      serviceAccountName: ray-tts
       nodeSelector:
         feature.node.kubernetes.io/pci-0300_10de.present: "true"
       tolerations:
@@ -116,7 +131,7 @@ spec:
             - { name: HF_HUB_DISABLE_PROGRESS_BARS, value: "1" }
             # model-pull.sh reads MODEL_IDS when it is set, so no RayService and
             # no kubectl/yq here.
-            - { name: MODEL_IDS, value: openai/whisper-large-v3-turbo }
+            - { name: MODEL_IDS, value: Qwen/Qwen3-TTS-12Hz-0.6B-Base }
             - name: HF_TOKEN
               valueFrom: { secretKeyRef: { name: hf-token, key: token } }
             - name: HARBOR_USERNAME
@@ -129,30 +144,57 @@ spec:
             - { name: llm-models, mountPath: /mnt/models }
             - { name: shared-bin, mountPath: /shared }
             - { name: host-ca,    mountPath: /etc/ssl/certs, readOnly: true }
+        - name: voices-pull
+          image: ghcr.io/oras-project/oras:v1.5.0
+          env:
+            - { name: VOICES_REF, value: harbor.xiehang.com/llm-models/tts-voices:latest }
+            - name: HARBOR_USERNAME
+              valueFrom: { secretKeyRef: { name: harbor-credentials, key: username } }
+            - name: HARBOR_PASSWORD
+              valueFrom: { secretKeyRef: { name: harbor-credentials, key: password } }
+          command:
+            - sh
+            - -ceu
+            - |
+              # An init retry sees the previous attempt's emptyDir.
+              rm -rf /mnt/voices/references
+              echo "${HARBOR_PASSWORD}" | oras pull -u "${HARBOR_USERNAME}" --password-stdin "${VOICES_REF}" --output /mnt/voices/references
+          volumeMounts: [{ name: voices, mountPath: /mnt/voices }]
+        - name: encode-voices
+          image: &encoderImage hangxie/ray-voice:v0.21.1
+          securityContext: { runAsUser: 0, runAsGroup: 0 }
+          env:
+            - { name: HF_HUB_OFFLINE, value: "1" }
+            - { name: ENCODER_IMAGE, value: *encoderImage }
+            - { name: VOICES_DIR, value: /mnt/voices/references }
+          command: [bash, /scripts/encode-voices.sh]
+          resources: { requests: { cpu: "1", memory: "6Gi" }, limits: { memory: "10Gi" } }
+          volumeMounts:
+            - { name: encoder, mountPath: /scripts, readOnly: true }
+            - { name: llm-models, mountPath: /mnt/models }
+            - { name: voices, mountPath: /mnt/voices, readOnly: true }
       containers:
-        # The image's Whisper pipeline config sets eager mode, one sequence,
-        # 2048 batched tokens and 0.83 GPU memory for a 6 GiB card.
         - name: speech-engine
           image: hangxie/ray-vllm:v0.17.0
           command: [vllm, serve]
           args:
-            - /mnt/models/openai/whisper-large-v3-turbo
+            - /mnt/models/Qwen/Qwen3-TTS-12Hz-0.6B-Base
             - --omni
             - --host
             - "0.0.0.0"
             - --port
             - "8111"
             - --served-model-name
-            - whisper
-            - --dtype
-            - float16
+            - tts
+            - --deploy-config
+            - /etc/omni/omni-deploy.yaml
           env:
             - { name: HF_HUB_OFFLINE, value: "1" }
             - { name: OMP_NUM_THREADS, value: "2" }
             - { name: MAX_JOBS, value: "2" }
             - { name: VLLM_NO_USAGE_STATS, value: "1" }
           resources:
-            requests: { cpu: "1", memory: "4Gi", nvidia.com/gpu: "1" }
+            requests: { cpu: "1", memory: "7Gi", nvidia.com/gpu: "1" }
             limits:   { cpu: "4", memory: "10Gi", nvidia.com/gpu: "1" }
           ports:
             # Named metrics: vLLM serves /metrics on this port, and Alloy
@@ -174,9 +216,13 @@ spec:
             timeoutSeconds: 5
             failureThreshold: 3
           volumeMounts:
-            - { name: llm-models, mountPath: /mnt/models, readOnly: true }
-            - { name: dshm, mountPath: /dev/shm }
+            - { name: llm-models,   mountPath: /mnt/models, readOnly: true }
+            - { name: dshm,         mountPath: /dev/shm }
+            - { name: omni-deploy,  mountPath: /etc/omni, readOnly: true }
       volumes:
+        - { name: voices, emptyDir: {} }
+        - { name: encoder, configMap: { name: tts-encode-voices } }
+        - { name: omni-deploy, configMap: { name: tts-omni-deploy } }
         - { name: model-pull, configMap: { name: ray-model-pull } }
         - { name: dshm,       emptyDir: { medium: Memory } }
         - { name: llm-models, persistentVolumeClaim: { claimName: llm-models } }
@@ -188,34 +234,42 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: ray-stt
-  namespace: ray-stt
+  name: ray-tts
+  namespace: ray-tts
   labels:
-    app.kubernetes.io/name: ray-stt
+    app.kubernetes.io/name: ray-tts
 spec:
   selector:
-    app.kubernetes.io/name: ray-stt
+    app.kubernetes.io/name: ray-tts
   ports:
     - { name: metrics, port: 8000, targetPort: metrics }
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
-  name: stt
-  namespace: ray-stt
+  name: tts
+  namespace: ray-tts
 spec:
   parentRefs:
     - name: default-gateway
       namespace: gateway-system
       sectionName: https
   hostnames:
-    - "stt.homelab.xiehang.com"
+    - "tts.homelab.xiehang.com"
   rules:
-    # Machine clients use Authorino. Browser requests fall through to the login below.
+    # Bearer token checked by Authorino (AuthConfig authorino/ray-tts, #254).
+    # Browser requests without a bearer token fall through to OAuth2 Proxy.
     - matches:
         - path:
             type: PathPrefix
-            value: /v1
+            value: /v1/audio
+          headers:
+            - name: Authorization
+              type: RegularExpression
+              value: "^Bearer .+"
+        - path:
+            type: Exact
+            value: /v1/models
           headers:
             - name: Authorization
               type: RegularExpression
@@ -230,9 +284,9 @@ spec:
               port: 50051
             grpc: {}
       backendRefs:
-        - name: ray-stt
+        - name: ray-tts
           port: 8000
-    # /health, /version and FastAPI's default doc routes are public.
+    # /health, /version and FastAPI's default doc routes are public and stay outside SSO and bearer auth.
     - matches:
         - path:
             type: Exact
@@ -253,9 +307,9 @@ spec:
             type: Exact
             value: /redoc
       backendRefs:
-        - name: ray-stt
+        - name: ray-tts
           port: 8000
-    # The engine has no page: its console is voice chat's /stt/, which relays the API with voice chat's token.
+    # The engine has no page: its console is voice chat's /tts/, which relays the API with voice chat's token.
     - matches:
         - path:
             type: Exact
@@ -267,8 +321,8 @@ spec:
             hostname: vchat.homelab.xiehang.com
             path:
               type: ReplaceFullPath
-              replaceFullPath: /stt/
+              replaceFullPath: /tts/
             statusCode: 302
     - backendRefs:
-        - name: stt-oauth2-proxy
+        - name: tts-oauth2-proxy
           port: 4180
