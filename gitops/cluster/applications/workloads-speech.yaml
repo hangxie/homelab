@@ -2,7 +2,7 @@
 # GPU node's two cards; hchat (voice chat) calls both and ray-meeting (meeting
 # notes) calls ray-stt, through the Gateway and on CPU only. ray-vllm
 # (workloads-raw) needs both cards, so it runs only while ray-stt and ray-tts
-# are off. ray-vchat (workloads-raw) also calls them.
+# are off.
 # Comment out a line to disable that app; pruning is automatic. The model and
 # compile-cache PVCs are Delete=false and survive a disable.
 apiVersion: argoproj.io/v1alpha1

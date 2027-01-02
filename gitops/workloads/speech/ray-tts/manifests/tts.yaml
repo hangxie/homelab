@@ -309,20 +309,6 @@ spec:
       backendRefs:
         - name: ray-tts
           port: 8000
-    # The engine has no page: its console is voice chat's /tts/, which relays the API with voice chat's token.
-    - matches:
-        - path:
-            type: Exact
-            value: /
-      filters:
-        - type: RequestRedirect
-          # No scheme: Cilium redirects only plain HTTP when a scheme is set. The request's own (HTTPS) is kept.
-          requestRedirect:
-            hostname: vchat.homelab.xiehang.com
-            path:
-              type: ReplaceFullPath
-              replaceFullPath: /tts/
-            statusCode: 302
     - backendRefs:
         - name: tts-oauth2-proxy
           port: 4180

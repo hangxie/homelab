@@ -90,7 +90,7 @@ def restart_ray_heads(namespace, target):
 
 
 def reload_consumers(namespace, target):
-    if (namespace, target) in {("ray-vchat", "vchat-api-key"), ("ray-meeting", "meeting-api-key")}:
+    if (namespace, target) == ("ray-meeting", "meeting-api-key"):
         restart_ray_heads(namespace, target)
         return
 
