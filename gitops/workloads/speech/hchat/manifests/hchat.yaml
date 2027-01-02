@@ -3,7 +3,6 @@
 # /api/ws WebSocket, the server sends it to STT, streams a reply from an LLM,
 # and has TTS speak it. It holds no models and needs no GPU. Conversation
 # state lives in the client, so replicas share nothing but the session secret.
-# It replaces ray-vchat once it covers the same ground.
 #
 # Login: HomeChat's own Zitadel OIDC (client oidc/hchat). The homelab project's
 # role check keeps accounts without a role out; HomeChat checks no roles itself.

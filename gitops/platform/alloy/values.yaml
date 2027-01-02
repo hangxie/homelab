@@ -842,7 +842,7 @@ alloy:
       discovery.kubernetes "ray_head" {
         role = "pod"
         namespaces {
-          names = ["ray-vllm", "ray-vchat", "ray-meeting"]
+          names = ["ray-vllm", "ray-meeting"]
         }
         selectors {
           role  = "pod"
@@ -877,7 +877,7 @@ alloy:
       discovery.kubernetes "ray_workers" {
         role = "pod"
         namespaces {
-          names = ["ray-vllm", "ray-vchat", "ray-meeting"]
+          names = ["ray-vllm", "ray-meeting"]
         }
         selectors {
           role  = "pod"
@@ -1771,7 +1771,7 @@ alloy:
                 fail_if_body_not_matches_regexp:
                   - '"status"\s*:\s*"success"'
                   - '"value"\s*:\s*\[[^,]+,\s*"[1-9][0-9]*"\s*\]'
-            # /health on llama.cpp, vchat and the AI speech services: require
+            # /health on llama.cpp and the AI speech services: require
             # their {"status": "ok"} body, not just a 200.
             health_ok:
               prober: http

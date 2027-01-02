@@ -138,7 +138,7 @@ while IFS=$'\t' read -r ns name hostname; do
         grafana/grafana)
             print_secret_user_pass_row "$url" grafana grafana-admin username password admin
             ;;
-        ray-vllm/ray-dashboard|ray-vchat/ray-dashboard|spark/spark-history-server)
+        ray-vllm/ray-dashboard|spark/spark-history-server)
             print_row "$url" "-" "(no auth)"
             ;;
         ray-tts/tts)
@@ -148,7 +148,7 @@ while IFS=$'\t' read -r ns name hostname; do
         ray-meeting/ray-dashboard)
             print_row "$url" "-" "(Zitadel SSO)"
             ;;
-        ray-vchat/vchat|ray-meeting/meeting)
+        ray-meeting/meeting)
             print_row "$url" "-" "(Zitadel SSO; sign out: /oauth2/sign_out)"
             ;;
         ray-stt/stt)

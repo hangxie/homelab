@@ -174,23 +174,23 @@ class RefreshTest(unittest.TestCase):
                 "secretStoreRef": {"kind": "ClusterSecretStore", "name": "vault-homelab"},
                 "data": [{"remoteRef": {"key": "api-keys/" + ns, "property": "token"}, "secretKey": key}],
             }}
-        items = [external("ray-vchat", "vchat-api-key", "token"),
+        items = [external("ray-meeting", "meeting-api-key", "token"),
                  external("openwebui", "openwebui-openai-keys", "vllm"),
                  external("other", "unrelated", "token")]
-        paths = ["api-keys/ray-vchat", "api-keys/openwebui"]
+        paths = ["api-keys/ray-meeting", "api-keys/openwebui"]
         entries = list(sync.clients(items, paths, machines=True))
         self.assertEqual([e[3] for e in entries], [{"token": "token"}, {"token": "api-keys"}])
-        self.assertFalse(list(sync.clients(items, ["ray-vchat"])))
+        self.assertFalse(list(sync.clients(items, ["ray-meeting"])))
         sync.mark_pending(items, paths[0], machines=True)
-        self.kube.assert_called_once_with("-n", "ray-vchat", "annotate", "externalsecret",
-                                          "vchat-api-key", sync.PENDING + "=true", "--overwrite")
+        self.kube.assert_called_once_with("-n", "ray-meeting", "annotate", "externalsecret",
+                                          "meeting-api-key", sync.PENDING + "=true", "--overwrite")
         items[0]["metadata"]["annotations"] = {sync.PENDING: "true"}
         self.vault.return_value = json.dumps({"data": {"data": {"token": "current"}}})
         self.kube.return_value = json.dumps({"data": {"token": "Y3VycmVudA=="}})
         with patch.object(sync, "reload_consumers") as reload:
             sync.refresh(*entries[0], written=set())
-            reload.assert_called_once_with("ray-vchat", "vchat-api-key")
-        self.assertEqual(self.vault.call_args.args[0][-1], "homelab/api-keys/ray-vchat")
+            reload.assert_called_once_with("ray-meeting", "meeting-api-key")
+        self.assertEqual(self.vault.call_args.args[0][-1], "homelab/api-keys/ray-meeting")
 
     def test_stale_machine_token_cannot_trigger_restart(self):
         self.vault.return_value = json.dumps({"data": {"data": {"token": "current"}}})

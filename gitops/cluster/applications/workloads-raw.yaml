@@ -23,8 +23,6 @@ spec:
           # ray-tts (workloads-speech.yaml) are off. Its model and compile-cache
           # PVCs are Delete=false and survive a disable, so switching back starts warm.
           # - name: ray-vllm
-          # Voice chat: CPU only, needs ray-tts and ray-stt (workloads-speech.yaml).
-          - name: ray-vchat
   template:
     metadata:
       name: 'wl-{{ .name }}'
