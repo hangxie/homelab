@@ -1,0 +1,218 @@
+# chat namespace contents — HomeChat voice chat (ghcr.io/hangxie/home-chat,
+# server and web page in one Go binary): the page streams speech over the
+# /api/ws WebSocket, the server sends it to STT, streams a reply from an LLM,
+# and has TTS speak it. It holds no models and needs no GPU. Conversation
+# state lives in the client, so replicas share nothing but the session secret.
+# It replaces ray-vchat once it covers the same ground.
+#
+# Login: HomeChat's own Zitadel OIDC (client oidc/hchat). The homelab project's
+# role check keeps accounts without a role out; HomeChat checks no roles itself.
+# Its session cookie lasts 7 days (fixed in HomeChat), not the 12h used elsewhere.
+#
+# Backends:
+#   - STT and TTS: ray-stt and ray-tts through the Gateway, with the hchat
+#     machine user's PAT (Vault api-keys/hchat), so the bearer check and their
+#     network policies stay as they are.
+#   - LLM: llama.cpp on the AI host, with its own plain bearer key (Vault
+#     api-keys/hchat-llm, minted on the host and written by hand).
+#
+# Operator workflow:
+#   - Enable/disable: the `hchat` line in workloads-speech.yaml. It works only
+#     while ray-tts and ray-stt are enabled.
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: hchat-oidc
+  namespace: chat
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-homelab
+    kind: ClusterSecretStore
+  target:
+    name: hchat-oidc
+    creationPolicy: Owner
+  data:
+    - secretKey: client-id
+      remoteRef:
+        key: oidc/hchat
+        property: client-id
+    - secretKey: client-secret
+      remoteRef:
+        key: oidc/hchat
+        property: client-secret
+    # Encrypts the session and login cookies; shared so any replica reads them.
+    - secretKey: session-secret
+      remoteRef:
+        key: hchat/session
+        property: secret
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: hchat-api-key
+  namespace: chat
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-homelab
+    kind: ClusterSecretStore
+  target:
+    name: hchat-api-key
+    creationPolicy: Owner
+  data:
+    - secretKey: token
+      remoteRef:
+        key: api-keys/hchat
+        property: token
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: hchat-llm-key
+  namespace: chat
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: vault-homelab
+    kind: ClusterSecretStore
+  target:
+    name: hchat-llm-key
+    creationPolicy: Owner
+  data:
+    - secretKey: token
+      remoteRef:
+        key: api-keys/hchat-llm
+        property: token
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hchat
+  namespace: chat
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hchat
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hchat
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: hchat
+                topologyKey: kubernetes.io/hostname
+      # Open sockets end with the pod; the page reconnects and resends its history.
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        # The image's USER is a name (home-chat), which runAsNonRoot cannot check.
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: hchat
+          image: ghcr.io/hangxie/home-chat:0.0.2
+          env:
+            - { name: VCHAT_LISTEN_ADDR, value: ":8080" }
+            - { name: VCHAT_PUBLIC_URL,  value: "https://hchat.homelab.xiehang.com" }
+            - { name: VCHAT_STT_URL,     value: "https://stt.homelab.xiehang.com/v1" }
+            - { name: VCHAT_TTS_URL,     value: "https://tts.homelab.xiehang.com/v1" }
+            - { name: VCHAT_LLM_URL,     value: "https://ai.xiehang.com/v1" }
+            - { name: VCHAT_LLM_MODEL,   value: "qwen4-35b-a3b" }
+            - { name: VCHAT_VOICE,       value: "hang-zh" }
+            - name: VCHAT_STT_TOKEN
+              valueFrom: { secretKeyRef: { name: hchat-api-key, key: token } }
+            - name: VCHAT_TTS_TOKEN
+              valueFrom: { secretKeyRef: { name: hchat-api-key, key: token } }
+            - name: VCHAT_LLM_TOKEN
+              valueFrom: { secretKeyRef: { name: hchat-llm-key, key: token } }
+            - { name: VCHAT_OIDC_ISSUER, value: "https://zitadel.homelab.xiehang.com" }
+            - name: VCHAT_OIDC_WEB_CLIENT_ID
+              valueFrom: { secretKeyRef: { name: hchat-oidc, key: client-id } }
+            - name: VCHAT_OIDC_WEB_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: hchat-oidc, key: client-secret } }
+            - name: VCHAT_SESSION_SECRET
+              valueFrom: { secretKeyRef: { name: hchat-oidc, key: session-secret } }
+          ports:
+            # /metrics is on this port too; Alloy finds it by the port name.
+            - { name: http, containerPort: 8080, protocol: TCP }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: hchat
+  namespace: chat
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hchat
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hchat
+  namespace: chat
+spec:
+  selector:
+    app.kubernetes.io/name: hchat
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hchat
+  namespace: chat
+spec:
+  parentRefs:
+    - name: default-gateway
+      namespace: gateway-system
+      sectionName: https
+  hostnames:
+    - "hchat.homelab.xiehang.com"
+  rules:
+    # HomeChat serves /metrics without auth; Alloy scrapes the pods, so the
+    # Gateway rewrites it to a path HomeChat answers with 404.
+    - matches:
+        - path:
+            type: Exact
+            value: /metrics
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplaceFullPath
+              replaceFullPath: /blocked
+      backendRefs:
+        - name: hchat
+          port: 8080
+    # Everything else, /health, /api/config and the login routes included;
+    # HomeChat gates the page and /api itself.
+    - backendRefs:
+        - name: hchat
+          port: 8080

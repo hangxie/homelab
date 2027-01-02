@@ -13,7 +13,8 @@
 #
 # Operator workflow:
 #   - Enable/disable: the `ray-vchat` line in workloads-raw.yaml. It works only
-#     while ray-tts and ray-stt are enabled.
+#     while ray-tts and ray-stt (workloads-speech.yaml) are enabled. hchat is
+#     its replacement.
 ---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret

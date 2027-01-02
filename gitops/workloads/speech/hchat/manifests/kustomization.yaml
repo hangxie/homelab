@@ -1,0 +1,26 @@
+# kustomize renders this whole directory: Argo CD switches renderers the moment
+# a kustomization.yaml appears here and stops picking up loose files. A new
+# manifest dropped in this directory is silently ignored until it is listed
+# under `resources:`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: chat
+
+resources:
+  - hchat.yaml
+  - networkpolicy.yaml
+
+# Built here, from the server's /metrics; no upstream dashboard exists. Fixed
+# name, so the Grafana sidecar reloads it in place.
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    grafana_dashboard: "1"
+  annotations:
+    k8s-sidecar-target-directory: /tmp/dashboards/Workloads
+
+configMapGenerator:
+  - name: hchat-dashboard
+    files:
+      - dashboards/hchat.json

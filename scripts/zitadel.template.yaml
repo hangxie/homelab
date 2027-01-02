@@ -78,6 +78,9 @@ clients:
     redirectUris: [https://vchat.homelab.xiehang.com/oauth2/callback]
   - name: ray-meeting
     redirectUris: [https://meeting.homelab.xiehang.com/oauth2/callback]
+  - name: hchat
+    redirectUris: [https://hchat.homelab.xiehang.com/auth/callback]
+    postLogoutRedirectUris: [https://hchat.homelab.xiehang.com/]
   - name: openwebui
     redirectUris: [https://openwebui.homelab.xiehang.com/oauth/oidc/callback]
   - name: trino
@@ -128,6 +131,9 @@ machines:
   - name: ray-meeting
     roles: [stt-user]
     vault: api-keys/ray-meeting
+  - name: hchat
+    roles: [tts-user, stt-user]
+    vault: api-keys/hchat
   - name: txt2m4b
     roles: [tts-user]
     vault: api-keys/txt2m4b

@@ -1,0 +1,25 @@
+# Ingress allowlist for hchat. Outside callers must come through the Gateway,
+# which hides /metrics; Alloy scrapes the pods directly.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: hchat-ingress
+  namespace: chat
+spec:
+  endpointSelector: {}
+  ingress:
+    # Gateway Envoy.
+    - fromEntities: [ingress]
+      toPorts:
+        - ports:
+            - { port: "8080", protocol: TCP }
+    # kubelet probes.
+    - fromEntities: [host]
+    # Metrics scrape.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: alloy
+            app.kubernetes.io/name: alloy
+      toPorts:
+        - ports:
+            - { port: "8080", protocol: TCP }

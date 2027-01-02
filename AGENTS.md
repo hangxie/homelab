@@ -22,6 +22,7 @@ See `README.md` for architecture, bootstrap flow, and rebuild modes.
 
 - **Helm workload:** create `gitops/workloads/helm/<name>/{config.json,values.yaml}` (+ `extras/`), add `- name: <name>` to `gitops/cluster/applications/workloads-helm.yaml`. `config.json` schema: `chart_repo` / `chart_name` / `chart_version` only.
 - **Raw workload:** create `gitops/workloads/raw/<name>/manifests/*.yaml`, add `- name: <name>` to `workloads-raw.yaml`.
+- **Speech workload** (deployed with `ray-stt`/`ray-tts`): create `gitops/workloads/speech/<name>/manifests/*.yaml`, add `- { name: <name>, namespace: <ns> }` to `workloads-speech.yaml`.
 - **Disable a workload:** comment out its line. Pruning is automatic.
 - **Platform component:** edit `gitops/platform/<component>/`. Respect sync waves in `gitops/cluster/applications/<component>.yaml`.
 - **New secret path:** add to `scripts/vault-secrets.template.yaml`, re-run `scripts/seed-vault.sh`. `generate: false` entries must be `vault kv put` first.

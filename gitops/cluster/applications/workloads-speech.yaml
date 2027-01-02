@@ -1,0 +1,51 @@
+# Speech apps, deployed as one group: ray-stt and ray-tts each take one of the
+# GPU node's two cards; hchat (voice chat) calls both and ray-meeting (meeting
+# notes) calls ray-stt, through the Gateway and on CPU only. ray-vllm
+# (workloads-raw) needs both cards, so it runs only while ray-stt and ray-tts
+# are off. ray-vchat (workloads-raw) also calls them.
+# Comment out a line to disable that app; pruning is automatic. The model and
+# compile-cache PVCs are Delete=false and survive a disable.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: workloads-speech
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "710"
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - list:
+        elements:
+          - { name: ray-stt, namespace: ray-stt }
+          - { name: ray-tts, namespace: ray-tts }
+          - { name: hchat, namespace: chat }
+          - { name: ray-meeting, namespace: ray-meeting }
+  template:
+    metadata:
+      name: 'wl-{{ .name }}'
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: workloads
+      source:
+        repoURL: https://github.com/hangxie/homelab.git
+        targetRevision: main
+        path: 'gitops/workloads/speech/{{ .name }}/manifests'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{ .namespace }}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+          - ServerSideApply=true
+        retry:
+          limit: 5
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
